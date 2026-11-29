@@ -160,6 +160,11 @@ header[data-testid="stHeader"] { background: transparent; }
 .iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px;
            border: 1px solid var(--line); background: var(--card); text-decoration: none !important; font-size: 14px; }
 .iconbtn:hover { border-color: var(--brand-2); }
+.st-key-tools { margin-bottom: 18px; }
+.st-key-tools [data-testid="stMarkdownContainer"] p { margin: 0; }
+.st-key-theme_btn button { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 8px;
+  background: var(--card) !important; border: 1px solid var(--line) !important; font-size: 14px; }
+.st-key-theme_btn button:hover { border-color: var(--brand-2) !important; }
 
 /* 카드 */
 .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
@@ -424,19 +429,26 @@ with st.sidebar:
 
 
 # ---------- 상단 ----------
+def toggle_theme():
+    """다크/라이트 전환: 주소의 theme 값만 바꾸고 새로고침 없이 다시 그림."""
+    params = {k: v for k, v in {"cat": CAT, "stock": STOCK}.items() if v}
+    if not DARK:
+        params["theme"] = "dark"
+    st.query_params.from_dict(params)
+
+
 def header(crumb, title, desc):
-    toggle = ("?" + urlencode({k: v for k, v in {"cat": CAT, "stock": STOCK}.items() if v})) if DARK else \
-        ("?" + urlencode({**{k: v for k, v in {"cat": CAT, "stock": STOCK}.items() if v}, "theme": "dark"}))
     icon, tip = ("☀️", "라이트 모드") if DARK else ("🌙", "다크 모드")
     if db.get_meta("last_errors"):
         st.markdown('<div class="warnbar">⚠ 마지막 수집에서 일부 데이터를 받지 못했습니다. 다음 수집 때 다시 시도합니다.</div>',
                     unsafe_allow_html=True)
-    st.markdown(f"""
-<div class="head">
-  <div><div class="crumb">{crumb}</div><h1>{title}</h1><div class="desc">{desc}</div></div>
-  <div class="tools"><span class="pill">🗓 기준 {esc(last_run or '-')}</span>
-    <a class="iconbtn" href="{toggle}" target="_self" title="{tip}">{icon}</a></div>
-</div>""", unsafe_allow_html=True)
+    left, right = st.columns([7, 3], vertical_alignment="bottom")
+    left.markdown(f'<div class="head"><div><div class="crumb">{crumb}</div><h1>{title}</h1>'
+                  f'<div class="desc">{desc}</div></div></div>', unsafe_allow_html=True)
+    with right, st.container(horizontal=True, horizontal_alignment="right", vertical_alignment="center",
+                             key="tools", gap="small"):
+        st.markdown(f'<span class="pill">🗓 기준 {esc(last_run or "-")}</span>', unsafe_allow_html=True)
+        st.button(icon, key="theme_btn", help=tip, on_click=toggle_theme)
 
 
 if not stocks:
