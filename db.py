@@ -1,4 +1,5 @@
 """SQLite 저장소. MVP 단계에서는 파일 하나로 충분합니다."""
+import json
 import sqlite3
 from contextlib import contextmanager
 
@@ -43,9 +44,17 @@ CREATE TABLE IF NOT EXISTS financials (
 );
 """
 
+CREATE_EXPORTS = """
+CREATE TABLE IF NOT EXISTS exports (
+    hs TEXT, ym TEXT, cnty TEXT, cnty_name TEXT, usd REAL, kg REAL,
+    PRIMARY KEY (hs, ym, cnty)      -- cnty='ALL' 은 전체 합계, 나머지는 수출 상위 국가
+);
+"""
+
 MIGRATIONS = [  # 예전 DB 파일에 새 칸 추가
     "ALTER TABLE watchlist ADD COLUMN category TEXT DEFAULT ''",
     "ALTER TABLE watchlist ADD COLUMN position INTEGER DEFAULT 0",
+    "ALTER TABLE watchlist ADD COLUMN exports TEXT DEFAULT '[]'",  # 연결된 수출 품목 [{hs, label}]
 ]
 
 
@@ -63,6 +72,7 @@ def connect(path=None):
 def init_db(path=None):
     with connect(path) as c:
         c.executescript(SCHEMA)
+        c.executescript(CREATE_EXPORTS)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(watchlist)")}
         for sql in MIGRATIONS:
             if sql.split("ADD COLUMN ")[1].split()[0] not in cols:
@@ -95,6 +105,8 @@ def update_stock(stock_id, **fields):
     """keywords / category / position / name 을 바꿉니다."""
     if "keywords" in fields:
         fields["keywords"] = ",".join(fields["keywords"])
+    if "exports" in fields:
+        fields["exports"] = json.dumps(fields["exports"], ensure_ascii=False)
     with connect() as c:
         for k, v in fields.items():
             c.execute(f"UPDATE watchlist SET {k}=? WHERE id=?", (v, stock_id))
@@ -103,7 +115,8 @@ def update_stock(stock_id, **fields):
 def list_stocks():
     with connect() as c:
         rows = c.execute("SELECT * FROM watchlist ORDER BY position, name").fetchall()
-    return [dict(r) | {"keywords": r["keywords"].split(",")} for r in rows]
+    return [dict(r) | {"keywords": r["keywords"].split(","), "exports": json.loads(r["exports"] or "[]")}
+            for r in rows]
 
 
 # --- 검색량 ---
@@ -244,4 +257,32 @@ def get_financials(stock_id):
     with connect() as c:
         rows = c.execute("SELECT year, reprt, revenue, op_income, net_income FROM financials "
                          "WHERE stock_id=? ORDER BY year", (stock_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+# --- 수출 (관세청) ---
+def save_export_month(hs, ym, data):
+    with connect() as c:
+        c.execute("DELETE FROM exports WHERE hs=? AND ym=?", (hs, ym))
+        rows = [(hs, ym, "ALL", "전체", data["total"]["usd"], data["total"]["kg"])]
+        rows += [(hs, ym, x["cnty"], x["name"], x["usd"], x["kg"]) for x in data["countries"]]
+        c.executemany("INSERT INTO exports VALUES (?,?,?,?,?,?)", rows)
+
+
+def export_months(hs):
+    with connect() as c:
+        return {r["ym"] for r in c.execute("SELECT DISTINCT ym FROM exports WHERE hs=?", (hs,))}
+
+
+def get_exports(hs):
+    """월별 전체 수출 [{'ym','usd','kg'}]"""
+    with connect() as c:
+        rows = c.execute("SELECT ym, usd, kg FROM exports WHERE hs=? AND cnty='ALL' ORDER BY ym", (hs,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_export_countries(hs, ym):
+    with connect() as c:
+        rows = c.execute("SELECT cnty, cnty_name, usd FROM exports WHERE hs=? AND ym=? AND cnty!='ALL' "
+                         "ORDER BY usd DESC", (hs, ym)).fetchall()
     return [dict(r) for r in rows]

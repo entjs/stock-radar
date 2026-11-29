@@ -118,7 +118,7 @@ header[data-testid="stHeader"] { background: transparent; }
 
 /* 종목 표 (버튼 행) */
 .st-key-tbl { overflow-x: auto; gap: 0 !important; }
-.st-key-tbl [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; min-width: 620px;
+.st-key-tbl [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; min-width: 720px;
   border-bottom: 1px solid var(--line); padding: 3px 0; }
 .st-key-tbl [data-testid="stHorizontalBlock"]:first-child { background: var(--bg); border-radius: 8px 8px 0 0; }
 .st-key-tbl [data-testid="stHorizontalBlock"]:last-child { border-bottom: none; }
@@ -348,7 +348,7 @@ def stock_stats(stock_id, db_path, stamp):
     """종목 표·요약 카드용 지표 (검색량 변화, 주가 등락, 매출 증가율)."""
     trend, prices = db.get_trend(stock_id), db.get_prices(stock_id)
     out = {"trend_chg": None, "trend_latest": None, "ret1": None, "ret20": None, "close": None,
-           "rev_yoy": None, "rev_period": None, "spike": False}
+           "rev_yoy": None, "rev_period": None, "spike": False, "exp_yoy": None, "exp_ym": None}
     if len(trend) >= 35:
         recent = [p["ratio"] for p in trend[-7:]]
         base = [p["ratio"] for p in trend[-35:-7]]
@@ -366,6 +366,11 @@ def stock_stats(stock_id, db_path, stamp):
     q = [x for x in q if x.get("revenue_yoy") is not None]
     if q:
         out["rev_yoy"], out["rev_period"] = q[-1]["revenue_yoy"], q[-1]["period"]
+    st_ = next((x for x in stocks if x["id"] == stock_id), None)
+    if st_ and st_.get("exports"):
+        ex = analysis.export_yoy(db.get_exports(st_["exports"][0]["hs"]))
+        if ex and ex[-1]["yoy"] is not None:
+            out["exp_yoy"], out["exp_ym"] = ex[-1]["yoy"], ex[-1]["ym"]
     return out
 
 
@@ -485,10 +490,10 @@ def overview():
 
     with right, card("stock-table"):
         ctitle("🗂", "종목별 현황", "종목명을 누르면 상세 화면으로 이동")
-        widths = [2.4, 1.5, 1.1, 1.2, 0.9, 0.9, 1.5]
-        heads = ["종목", "카테고리", "검색량 7일", "현재가", "1일", "20일", "매출 YoY"]
+        widths = [2.3, 1.5, 1.0, 1.1, 0.8, 0.9, 1.4, 1.4]
+        heads = ["종목", "카테고리", "검색량 7일", "현재가", "1일", "20일", "매출 YoY", "수출 YoY"]
         with st.container(key="tbl"):
-            for col, h, w in zip(st.columns(widths, gap=None), heads, range(7)):
+            for col, h, w in zip(st.columns(widths, gap=None), heads, range(8)):
                 col.markdown(f'<div class="th{" r" if w >= 2 else ""}">{h}</div>', unsafe_allow_html=True)
             for s_ in scope:
                 x = stats[s_["id"]]
@@ -498,8 +503,10 @@ def overview():
                                type="tertiary")
                 close = f'{x["close"]:,.0f}' if x["close"] else "—"
                 rev = pct(x["rev_yoy"]) + (f' <span class="dim">{short_q(x["rev_period"])}</span>' if x["rev_period"] else "")
+                exp = pct(x["exp_yoy"]) + (f' <span class="dim">{x["exp_ym"][2:4]}.{x["exp_ym"][4:]}</span>'
+                                           if x["exp_ym"] else "")
                 cells = [f'<span class="badge">{esc(s_.get("category") or "기타")}</span>', pct(x["trend_chg"], 0),
-                         close, pct(x["ret1"]), pct(x["ret20"]), rev]
+                         close, pct(x["ret1"]), pct(x["ret20"]), rev, exp]
                 for i, (col, v) in enumerate(zip(cols[1:], cells)):
                     col.markdown(f'<div class="td{" r" if i >= 1 else ""}">{v}</div>', unsafe_allow_html=True)
 
@@ -681,6 +688,71 @@ def stock_page(s):
                             unsafe_allow_html=True)
         else:
             st.markdown('<div class="empty">실적 또는 검색량 데이터가 아직 부족해요.</div>', unsafe_allow_html=True)
+
+    # --- 검색량 vs 수출 (관세청) ---
+    st.write("")
+    with card("exp"):
+        links = s.get("exports") or []
+        if not links:
+            ctitle("📦", "검색량이 수출로 이어졌나?", "관세청 월별 수출")
+            st.markdown('<div class="empty">이 종목에 딱 맞는 수출 품목 코드가 없어 연결하지 않았어요.</div>',
+                        unsafe_allow_html=True)
+        for link in links[:1]:
+            hs, label = link["hs"], link.get("label", link["hs"])
+            ctitle("📦", "검색량이 수출로 이어졌나?",
+                   f"관세청 월별 수출 · {esc(label)} (HS {esc(hs)}) · 회사가 아닌 <b>품목 전체</b> 수출입니다")
+            ex = analysis.export_yoy(db.get_exports(hs))
+            if not ex:
+                st.markdown('<div class="empty">수출 데이터를 아직 받지 못했어요.</div>', unsafe_allow_html=True)
+                continue
+            last = ex[-1]
+            last3 = ex[-3:]
+            prev3 = [next((r for r in ex if r["ym"] == f"{int(x['ym'][:4]) - 1}{x['ym'][4:]}"), None) for x in last3]
+            yoy3 = (sum(x["usd"] for x in last3) / sum(x["usd"] for x in prev3) - 1) * 100 if all(prev3) else None
+            countries = db.get_export_countries(hs, last["ym"])
+            top = countries[0] if countries else None
+            ym_txt = f'{last["ym"][:4]}.{last["ym"][4:]}'
+            share = f'비중 {top["usd"] / last["usd"] * 100:.0f}%' if top else ""
+            st.markdown(
+                '<div class="mini">'
+                f'<div><div class="l">{ym_txt} 수출액</div><div class="v">${last["usd"] / 1e6:,.1f}M</div>'
+                f'<div class="n">전년 같은 달 대비 {pct(last["yoy"])}</div></div>'
+                f'<div><div class="l">최근 3개월 합계</div><div class="v">${sum(x["usd"] for x in last3) / 1e6:,.1f}M</div>'
+                f'<div class="n">전년 대비 {pct(yoy3)}</div></div>'
+                f'<div><div class="l">1위 수출국 ({ym_txt})</div><div class="v">{esc(top["cnty_name"]) if top else "—"}</div>'
+                f'<div class="n dim">{share}</div></div>'
+                '</div>', unsafe_allow_html=True)
+
+            mt = analysis.monthly_traffic(trend)
+            df = pd.DataFrame([{"월": pd.Timestamp(f'{r["ym"][:4]}-{r["ym"][4:]}-01'), "수출": r["usd"] / 1e6,
+                                "검색량": mt.get(r["ym"]), "YoY": r["yoy"]} for r in ex])
+            left_, right_ = st.columns([8, 4], gap="medium")
+            with left_:
+                xm = alt.X("월:T", title=None, axis=alt.Axis(format="%y.%m", tickCount=10, **AX))
+                bars = alt.Chart(df).mark_bar(color=GREEN2, cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+                    x=xm, y=alt.Y("수출:Q", title="수출($M)", axis=alt.Axis(format=",.0f", **AX)),
+                    tooltip=[alt.Tooltip("월:T", format="%Y-%m"), alt.Tooltip("수출:Q", title="수출 $M", format=",.1f"),
+                             alt.Tooltip("YoY:Q", title="전년比 %")])
+                ln = alt.Chart(df.dropna(subset=["검색량"])).mark_line(color=GREEN, strokeWidth=2.2,
+                                                                     point=alt.OverlayMarkDef(color=GREEN, size=22)).encode(
+                    x=xm, y=alt.Y("검색량:Q", title="월평균 검색량", axis=alt.Axis(orient="right", **AX)),
+                    tooltip=[alt.Tooltip("월:T", format="%Y-%m"), alt.Tooltip("검색량:Q", title="월평균 검색량")])
+                st.altair_chart(chart(alt.layer(bars, ln).resolve_scale(y="independent"), 270),
+                                use_container_width=True)
+            with right_:
+                if countries:
+                    trs = "".join(f'<tr><td>{esc(c["cnty_name"])}</td><td class="r">${c["usd"] / 1e6:,.1f}M</td>'
+                                  f'<td class="r">{c["usd"] / last["usd"] * 100:.0f}%</td></tr>' for c in countries[:6])
+                    st.markdown(f'<div class="tw"><table class="grid"><tr><th>{ym_txt} 수출국</th><th class="r">금액</th>'
+                                f'<th class="r">비중</th></tr>{trs}</table></div>', unsafe_allow_html=True)
+            c0 = analysis.traffic_export_corr(trend, ex, 0)
+            c1 = analysis.traffic_export_corr(trend, ex, 1)
+            if c0 is not None:
+                lead = (f"검색량 변화가 <b>한 달 뒤</b> 수출 변화와 더 잘 맞아요(상관 {c1})" if c1 is not None and c1 > c0 and c1 >= 0.1
+                        else f"같은 달 검색량·수출 변화의 상관계수 <b>{c0}</b>")
+                st.markdown(f'<div class="caption">막대: 월별 수출액 · 선: 월평균 검색량. {lead}. '
+                            "품목 전체 수출이라 경쟁사 몫도 섞여 있어요(예: 라면 = 삼양 + 농심 + 기타).</div>",
+                            unsafe_allow_html=True)
 
     # --- 공시 · 알림 ---
     st.write("")

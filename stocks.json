@@ -1,21 +1,21 @@
 [
-  {"category": "엔터", "name": "하이브", "code": "352820", "keywords": ["하이브", "방탄소년단", "BTS", "세븐틴", "르세라핌"]},
-  {"category": "엔터", "name": "JYP", "code": "035900", "keywords": ["JYP", "스트레이키즈", "트와이스", "ITZY", "NMIXX"]},
-  {"category": "엔터", "name": "에스엠", "code": "041510", "keywords": ["SM엔터테인먼트", "에스파", "NCT", "RIIZE"]},
-  {"category": "엔터", "name": "와이지엔터테인먼트", "code": "122870", "keywords": ["YG엔터테인먼트", "블랙핑크", "베이비몬스터", "TREASURE"]},
+  {"category": "엔터", "name": "하이브", "code": "352820", "keywords": ["하이브", "방탄소년단", "BTS", "세븐틴", "르세라핌"], "exports": [{"hs": "8523491040", "label": "음반(CD)"}]},
+  {"category": "엔터", "name": "JYP", "code": "035900", "keywords": ["JYP", "스트레이키즈", "트와이스", "ITZY", "NMIXX"], "exports": [{"hs": "8523491040", "label": "음반(CD)"}]},
+  {"category": "엔터", "name": "에스엠", "code": "041510", "keywords": ["SM엔터테인먼트", "에스파", "NCT", "RIIZE"], "exports": [{"hs": "8523491040", "label": "음반(CD)"}]},
+  {"category": "엔터", "name": "와이지엔터테인먼트", "code": "122870", "keywords": ["YG엔터테인먼트", "블랙핑크", "베이비몬스터", "TREASURE"], "exports": [{"hs": "8523491040", "label": "음반(CD)"}]},
 
-  {"category": "화장품", "name": "아모레퍼시픽", "code": "090430", "keywords": ["아모레퍼시픽", "설화수", "라네즈", "코스알엑스"]},
-  {"category": "화장품", "name": "코스맥스", "code": "192820", "keywords": ["코스맥스"]},
-  {"category": "화장품", "name": "실리콘투", "code": "257720", "keywords": ["실리콘투", "스타일코리안"]},
-  {"category": "화장품", "name": "브이티", "code": "018290", "keywords": ["리들샷", "VT코스메틱", "브이티"]},
+  {"category": "화장품", "name": "아모레퍼시픽", "code": "090430", "keywords": ["아모레퍼시픽", "설화수", "라네즈", "코스알엑스"], "exports": [{"hs": "3304991000", "label": "기초화장품"}]},
+  {"category": "화장품", "name": "코스맥스", "code": "192820", "keywords": ["코스맥스"], "exports": [{"hs": "3304991000", "label": "기초화장품"}]},
+  {"category": "화장품", "name": "실리콘투", "code": "257720", "keywords": ["실리콘투", "스타일코리안"], "exports": [{"hs": "3304991000", "label": "기초화장품"}]},
+  {"category": "화장품", "name": "브이티", "code": "018290", "keywords": ["리들샷", "VT코스메틱", "브이티"], "exports": [{"hs": "3304991000", "label": "기초화장품"}]},
 
-  {"category": "의료기기·미용", "name": "클래시스", "code": "214150", "keywords": ["슈링크", "클래시스", "볼뉴머"]},
-  {"category": "의료기기·미용", "name": "파마리서치", "code": "214450", "keywords": ["리쥬란", "파마리서치"]},
-  {"category": "의료기기·미용", "name": "휴젤", "code": "145020", "keywords": ["휴젤", "보툴렉스"]},
-  {"category": "의료기기·미용", "name": "에이피알", "code": "278470", "keywords": ["메디큐브", "에이피알"]},
+  {"category": "의료기기·미용", "name": "클래시스", "code": "214150", "keywords": ["슈링크", "클래시스", "볼뉴머"], "exports": [{"hs": "901890", "label": "기타 의료기기"}]},
+  {"category": "의료기기·미용", "name": "파마리서치", "code": "214450", "keywords": ["리쥬란", "파마리서치"], "exports": []},
+  {"category": "의료기기·미용", "name": "휴젤", "code": "145020", "keywords": ["휴젤", "보툴렉스"], "exports": [{"hs": "3002491000", "label": "톡신(보툴리눔 등)"}]},
+  {"category": "의료기기·미용", "name": "에이피알", "code": "278470", "keywords": ["메디큐브", "에이피알"], "exports": [{"hs": "3304991000", "label": "기초화장품"}]},
 
-  {"category": "식품", "name": "삼양식품", "code": "003230", "keywords": ["불닭볶음면", "불닭", "삼양식품"]},
-  {"category": "식품", "name": "농심", "code": "004370", "keywords": ["신라면", "농심"]},
-  {"category": "식품", "name": "오리온", "code": "271560", "keywords": ["초코파이", "오리온", "꼬북칩"]},
-  {"category": "식품", "name": "CJ제일제당", "code": "097950", "keywords": ["비비고", "CJ제일제당"]}
+  {"category": "식품", "name": "삼양식품", "code": "003230", "keywords": ["불닭볶음면", "불닭", "삼양식품"], "exports": [{"hs": "1902301010", "label": "라면"}]},
+  {"category": "식품", "name": "농심", "code": "004370", "keywords": ["신라면", "농심"], "exports": [{"hs": "1902301010", "label": "라면"}]},
+  {"category": "식품", "name": "오리온", "code": "271560", "keywords": ["초코파이", "오리온", "꼬북칩"], "exports": [{"hs": "1905", "label": "과자·비스킷류"}]},
+  {"category": "식품", "name": "CJ제일제당", "code": "097950", "keywords": ["비비고", "CJ제일제당"], "exports": [{"hs": "1902200000", "label": "만두"}]}
 ]

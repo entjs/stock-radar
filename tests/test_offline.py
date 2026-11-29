@@ -171,3 +171,37 @@ def test_sync_categories_and_codes(tmp_path, monkeypatch):
     radar.sync_stocks(str(f))
     s = db.list_stocks()
     assert [(x["name"], x["category"], x["stock_code"]) for x in s] == [("삼양식품", "식품", "003230"), ("JYP", "엔터", "035900")]
+
+
+def test_customs_parse_total_and_top_countries():
+    from collectors import customs
+    xml = """<?xml version="1.0" encoding="UTF-8"?><response><header><resultCode>00</resultCode></header><body><items>
+    <item><expDlr>300</expDlr><expWgt>30</expWgt><statCd>-</statCd><year>총계</year></item>
+    <item><expDlr>100</expDlr><expWgt>10</expWgt><statCd>US</statCd><statCdCntnKor1>미국</statCdCntnKor1><year>2025.10</year></item>
+    <item><expDlr>50</expDlr><expWgt>5</expWgt><statCd>US</statCd><statCdCntnKor1>미국</statCdCntnKor1><year>2025.10</year></item>
+    <item><expDlr>150</expDlr><expWgt>15</expWgt><statCd>CN</statCd><statCdCntnKor1>중국</statCdCntnKor1><year>2025.10</year></item>
+    </items></body></response>""".encode("utf-8")
+    d = customs.parse(xml)
+    assert d["total"]["usd"] == 300
+    assert [(c["cnty"], c["usd"]) for c in d["countries"]] == [("US", 150), ("CN", 150)] or \
+           [(c["cnty"], c["usd"]) for c in d["countries"]] == [("CN", 150), ("US", 150)]
+    assert customs.parse(b"<response><header><resultCode>00</resultCode></header><body><items/></body></response>") is None
+
+
+def test_export_months_wanted(monkeypatch):
+    monkeypatch.setattr(config, "EXPORT_MONTHS", 3)
+    assert radar.export_months_wanted(date(2026, 2, 10)) == ["202511", "202512", "202601"]
+
+
+def test_hide_secrets_url_encoded(monkeypatch):
+    monkeypatch.setattr(config, "DATA_GO_KR_KEY", "ab+cd/ef==")
+    msg = radar.hide_secrets("HTTPError for url: https://x?serviceKey=ab%2Bcd%2Fef%3D%3D&hsSgn=1")
+    assert "ab%2Bcd" not in msg and "***" in msg
+
+
+def test_export_yoy_and_monthly_traffic():
+    import analysis
+    rows = [{"ym": "202410", "usd": 100.0}, {"ym": "202510", "usd": 150.0}]
+    assert analysis.export_yoy(rows)[1]["yoy"] == 50.0
+    mt = analysis.monthly_traffic([{"date": "2025-10-01", "ratio": 10}, {"date": "2025-10-02", "ratio": 30}])
+    assert mt == {"202510": 20.0}

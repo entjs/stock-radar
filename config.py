@@ -8,6 +8,7 @@ load_dotenv()
 NAVER_CLIENT_ID = os.getenv("NAVER_CLIENT_ID", "").strip()   # 복사할 때 붙은 공백·줄바꿈 제거
 NAVER_CLIENT_SECRET = os.getenv("NAVER_CLIENT_SECRET", "").strip()
 DART_API_KEY = os.getenv("DART_API_KEY", "").strip()
+DATA_GO_KR_KEY = os.getenv("DATA_GO_KR_KEY", "").strip()   # 공공데이터포털 (관세청 수출입)
 
 # NAVER API HUB (네이버 클라우드 플랫폼). 옛 개발자센터(openapi.naver.com) 키는 쓸 수 없습니다.
 NAVER_API_BASE = "https://naverapihub.apigw.ntruss.com"
@@ -49,6 +50,7 @@ NEWS_BASELINE_DAYS = int(os.getenv("NEWS_BASELINE_DAYS", 7))
 DART_LOOKBACK_DAYS = int(os.getenv("DART_LOOKBACK_DAYS", 3))
 DART_ALERT_ALL = os.getenv("DART_ALERT_ALL", "false").lower() == "true"  # 모든 공시 알림 여부
 FIN_YEARS = int(os.getenv("FIN_YEARS", 3))  # 분기 실적을 몇 년 전부터 받을지
+EXPORT_MONTHS = int(os.getenv("EXPORT_MONTHS", 36))  # 수출 통계를 몇 달 전부터 받을지
 
 # --- 신사업 관련 키워드 ---
 NEW_BIZ_NEWS_KEYWORDS = [

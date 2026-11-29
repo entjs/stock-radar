@@ -13,22 +13,25 @@ import json
 import time
 import traceback
 from datetime import date, datetime, timedelta
+from urllib.parse import quote, quote_plus
 
 import config
 import db
 import detector
 import notifier
-from collectors import dart, naver_news, naver_trend, price
+from collectors import customs, dart, naver_news, naver_trend, price
 
 
 ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
 
 
 def hide_secrets(text):
-    """오류 메시지에 API 키가 섞여 있으면 가립니다 (DB는 공개 사이트로 나가므로)."""
-    for key in (config.NAVER_CLIENT_ID, config.NAVER_CLIENT_SECRET, config.DART_API_KEY):
+    """오류 메시지에 API 키가 섞여 있으면 가립니다 (DB는 공개 사이트로 나가므로).
+    요청 주소에 들어간 키는 URL 인코딩된 모양이라 그 형태도 함께 가립니다."""
+    for key in (config.NAVER_CLIENT_ID, config.NAVER_CLIENT_SECRET, config.DART_API_KEY, config.DATA_GO_KR_KEY):
         if key and len(key) >= 6:
-            text = text.replace(key, "***")
+            for form in {key, quote(key, safe=""), quote_plus(key)}:
+                text = text.replace(form, "***")
     return text
 
 
@@ -152,6 +155,44 @@ def job_financials(s):
             time.sleep(0.1)
 
 
+def export_months_wanted(today=None):
+    """받아야 할 달 목록 'YYYYMM' (EXPORT_MONTHS 달 전 ~ 지난달)."""
+    today = today or date.today()
+    y, m = today.year, today.month
+    out = []
+    for _ in range(config.EXPORT_MONTHS):
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        out.append(f"{y}{m:02d}")
+    return sorted(out)
+
+
+def job_exports(max_calls=300):
+    """관세청 월별 수출. 여러 종목이 같은 품목을 쓰면 한 번만 받습니다.
+    아직 없는 달 + 최근 2달(정정 반영)만 요청합니다."""
+    if not config.DATA_GO_KR_KEY:
+        return
+    codes = sorted({e["hs"] for s in db.list_stocks() for e in s.get("exports", [])})
+    months = export_months_wanted()
+    calls = 0
+    for hs in codes:
+        have = db.export_months(hs)
+        todo = [ym for ym in months if ym not in have] + [ym for ym in months[-2:] if ym in have]
+        for ym in todo:
+            if calls >= max_calls:
+                return
+            calls += 1
+            try:
+                data = customs.fetch_month(hs, ym)
+            except Exception as e:
+                ERRORS.append(hide_secrets(f"job_exports({hs} {ym}): {type(e).__name__}: {e}")[:300])
+                break  # 이 품목은 다음 실행 때 다시
+            if data:
+                db.save_export_month(hs, ym, data)
+            time.sleep(0.2)
+
+
 def run_once(news_pages=1, force=False):
     ERRORS.clear()
     if force or due("trend", config.TREND_REFRESH_HOURS):  # 데이터랩은 일 단위라 자주 받을 필요 없음
@@ -163,6 +204,9 @@ def run_once(news_pages=1, force=False):
     if force or due("financials", 24):
         job_financials()
         mark_done("financials")
+    if force or due("exports", 12):  # 월 단위 통계라 하루 두 번이면 충분
+        job_exports()
+        mark_done("exports")
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")
     db.set_meta("last_errors", "\n".join(ERRORS))
     return not ERRORS
@@ -192,7 +236,8 @@ def load_stock_file(path="stocks.json"):
         name = w["name"].strip()
         out.append({"name": name, "code": (w.get("code") or "").strip() or None,
                     "category": (w.get("category") or "").strip(),
-                    "keywords": w.get("keywords") or [name], "position": i})
+                    "keywords": w.get("keywords") or [name], "position": i,
+                    "exports": w.get("exports") or []})
     return out
 
 
@@ -208,8 +253,8 @@ def sync_stocks(path="stocks.json"):
         if match is None:
             add_stock(w["name"], w["keywords"], w["code"], w["category"], w["position"])
             print(f"추가됨: [{w['category']}] {w['name']}")
-            continue
-        changes = {k: w[k] for k in ("keywords", "category", "position") if match[k] != w[k]}
+            match = next(s for s in db.list_stocks() if same(s, w))
+        changes = {k: w[k] for k in ("keywords", "category", "position", "exports") if match.get(k) != w[k]}
         if w["code"] and match["name"] != w["name"]:
             changes["name"] = w["name"]
         if changes:

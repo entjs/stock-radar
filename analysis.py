@@ -104,3 +104,38 @@ def yoy(quarters, key="revenue"):
             g = round((q[key] / prev[key] - 1) * 100, 1)
         out.append(dict(q, **{f"{key}_yoy": g}))
     return out
+
+
+def monthly_traffic(trend):
+    """월별 평균 검색량. {'202510': 42.3, ...}"""
+    if not trend:
+        return {}
+    s = pd.Series({pd.Timestamp(p["date"]): p["ratio"] for p in trend})
+    m = s.groupby(s.index.to_period("M")).mean()
+    return {f"{p.year}{p.month:02d}": round(float(v), 1) for p, v in m.items()}
+
+
+def export_yoy(rows):
+    """월별 수출 [{'ym','usd'}] 에 전년 동월 대비 증가율(%)을 붙입니다."""
+    by = {r["ym"]: r["usd"] for r in rows}
+    out = []
+    for r in rows:
+        prev = by.get(f"{int(r['ym'][:4]) - 1}{r['ym'][4:]}")
+        out.append(dict(r, yoy=round((r["usd"] / prev - 1) * 100, 1) if prev else None))
+    return out
+
+
+def traffic_export_corr(trend, exports, lag=0):
+    """월 평균 검색량과 lag 달 뒤 수출액의 상관계수 (월별 변화율 기준)."""
+    t = monthly_traffic(trend)
+    e = {r["ym"]: r["usd"] for r in exports}
+    months = sorted(set(t) & set(e))
+    if len(months) < 12:
+        return None
+    df = pd.DataFrame({"t": [t[m] for m in months], "e": [e[m] for m in months]}, index=months)
+    df = df.pct_change(fill_method=None).replace([float("inf"), float("-inf")], pd.NA)
+    pair = pd.DataFrame({"x": df["t"], "y": df["e"].shift(-lag)}).dropna()
+    if len(pair) < 10:
+        return None
+    c = pair["x"].astype(float).corr(pair["y"].astype(float))
+    return None if pd.isna(c) else round(float(c), 2)
