@@ -5,9 +5,9 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # --- API 키 ---
-NAVER_CLIENT_ID = os.getenv("NAVER_CLIENT_ID", "")
-NAVER_CLIENT_SECRET = os.getenv("NAVER_CLIENT_SECRET", "")
-DART_API_KEY = os.getenv("DART_API_KEY", "")
+NAVER_CLIENT_ID = os.getenv("NAVER_CLIENT_ID", "").strip()   # 복사할 때 붙은 공백·줄바꿈 제거
+NAVER_CLIENT_SECRET = os.getenv("NAVER_CLIENT_SECRET", "").strip()
+DART_API_KEY = os.getenv("DART_API_KEY", "").strip()
 
 # NAVER API HUB (네이버 클라우드 플랫폼). 옛 개발자센터(openapi.naver.com) 키는 쓸 수 없습니다.
 NAVER_API_BASE = "https://naverapihub.apigw.ntruss.com"

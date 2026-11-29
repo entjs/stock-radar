@@ -7,9 +7,9 @@ on:
   schedule:
     - cron: "*/30 * * * *"   # GitHub 사정에 따라 몇 분씩 늦게 시작될 수 있습니다
   workflow_dispatch:          # Actions 탭에서 'Run workflow' 로 바로 실행
-  push:                       # 종목 목록이나 이 파일을 바꿔 올리면 바로 실행
+  push:                       # 종목 목록·코드·이 파일을 바꿔 올리면 바로 실행
     branches: [main]
-    paths: [stocks.json, .github/workflows/collect.yml]
+    paths: [stocks.json, .github/workflows/collect.yml, "**.py"]
 
 permissions:
   contents: write

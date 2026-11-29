@@ -23,6 +23,14 @@ from collectors import dart, naver_news, naver_trend
 ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
 
 
+def hide_secrets(text):
+    """오류 메시지에 API 키가 섞여 있으면 가립니다 (DB는 공개 사이트로 나가므로)."""
+    for key in (config.NAVER_CLIENT_ID, config.NAVER_CLIENT_SECRET, config.DART_API_KEY):
+        if key and len(key) >= 6:
+            text = text.replace(key, "***")
+    return text
+
+
 def safe(job):
     """한 종목/한 소스가 실패해도 나머지는 계속 돌도록 감쌉니다."""
     def wrapper(*a, **kw):
@@ -31,7 +39,7 @@ def safe(job):
         except Exception as e:
             print(f"[{datetime.now():%H:%M:%S}] {job.__name__} 실패")
             traceback.print_exc()
-            ERRORS.append(f"{job.__name__}: {type(e).__name__}: {e}"[:500])
+            ERRORS.append(hide_secrets(f"{job.__name__}: {type(e).__name__}: {e}")[:500])
     wrapper.__name__ = job.__name__
     return wrapper
 

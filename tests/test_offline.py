@@ -104,3 +104,9 @@ def test_sync_stocks_from_file(tmp_path, monkeypatch):
     assert set(stocks) == {"삼성전자", "새종목"}            # 목록에 없는 종목은 삭제
     assert stocks["삼성전자"]["keywords"] == ["삼성전자", "삼전"]  # 종목코드로도 매칭, 키워드 갱신
     assert stocks["새종목"]["keywords"] == ["새종목"]
+
+
+def test_errors_hide_secrets(monkeypatch):
+    monkeypatch.setattr(config, "NAVER_CLIENT_SECRET", "SECRETVALUE123")
+    msg = radar.hide_secrets("InvalidHeader: header value: 'SECRETVALUE123\n'")
+    assert "SECRETVALUE123" not in msg and "***" in msg
