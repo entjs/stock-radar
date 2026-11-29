@@ -76,3 +76,70 @@ def fetch_disclosures(corp_code, days=None):
         }
         for it in data.get("list", [])
     ]
+
+
+# --- 재무 (분기 매출·영업이익) ---
+FIN_URL = "https://opendart.fss.or.kr/api/fnlttSinglAcnt.json"
+REPORTS = ["11013", "11012", "11014", "11011"]  # 1분기, 반기, 3분기, 사업보고서
+
+
+def _amount(it, cumulative):
+    raw = (it.get("thstrm_add_amount") if cumulative else None) or it.get("thstrm_amount") or ""
+    raw = raw.replace(",", "").strip()
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def pick_accounts(items, reprt):
+    """연결(CFS) 우선, 없으면 별도(OFS). 반환값은 보고서 기준 누적 금액."""
+    cumulative = reprt in ("11012", "11014")  # 반기·3분기는 누적칸(thstrm_add_amount)을 씀
+    for fs in ("CFS", "OFS"):
+        rows = [it for it in items if it.get("fs_div") == fs and it.get("sj_div") == "IS"]
+        if not rows:
+            continue
+        out = {"revenue": None, "op_income": None, "net_income": None}
+        for it in rows:
+            nm = it.get("account_nm", "").replace(" ", "")
+            if out["revenue"] is None and (nm.startswith("매출") or nm in ("수익(매출액)", "영업수익")):
+                out["revenue"] = _amount(it, cumulative)
+            elif out["op_income"] is None and nm.startswith("영업이익"):
+                out["op_income"] = _amount(it, cumulative)
+            elif out["net_income"] is None and nm.startswith("당기순이익"):
+                out["net_income"] = _amount(it, cumulative)
+        if out["revenue"] is not None or out["op_income"] is not None:
+            return out
+    return None
+
+
+def fetch_financials(corp_code, year, reprt):
+    """해당 보고서가 아직 없으면 None."""
+    r = requests.get(FIN_URL, params={"crtfc_key": config.DART_API_KEY, "corp_code": corp_code,
+                                      "bsns_year": str(year), "reprt_code": reprt}, timeout=20)
+    r.raise_for_status()
+    data = r.json()
+    if data.get("status") == "013":
+        return None
+    if data.get("status") != "000":
+        raise RuntimeError(f"DART 오류 {data.get('status')}: {data.get('message')}")
+    return pick_accounts(data.get("list", []), reprt)
+
+
+def to_quarters(rows):
+    """누적 값(1분기/반기/3분기/연간)을 분기별 값으로 바꿉니다. rows: db.get_financials 결과."""
+    by = {(r["year"], r["reprt"]): r for r in rows}
+    out = []
+    for year in sorted({r["year"] for r in rows}):
+        prev = None
+        for q, reprt in enumerate(REPORTS, start=1):
+            cur = by.get((year, reprt))
+            if not cur:
+                break  # 앞 분기가 없으면 차이를 구할 수 없음
+            item = {"period": f"{year} Q{q}", "year": year, "q": q}
+            for k in ("revenue", "op_income", "net_income"):
+                v, p = cur[k], (prev or {}).get(k) if prev else 0
+                item[k] = None if v is None or p is None else v - (p or 0)
+            out.append(item)
+            prev = cur
+    return out

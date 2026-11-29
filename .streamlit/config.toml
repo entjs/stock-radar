@@ -1,10 +1,10 @@
-# 화면 테마 (공개 사이트에도 적용됩니다). 금융 사이트처럼 밝은 테마로 고정합니다.
+# 화면 테마 (공개 사이트에도 적용됩니다). 밝은 테마 기본, 오른쪽 위 🌙 버튼으로 다크 모드.
 [theme]
 base = "light"
-primaryColor = "#3182F6"
-backgroundColor = "#F2F4F6"
+primaryColor = "#2F6B3F"
+backgroundColor = "#F6F7F5"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#191F28"
+textColor = "#18201A"
 
 [browser]
 gatherUsageStats = false

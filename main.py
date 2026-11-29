@@ -10,14 +10,15 @@
 """
 import argparse
 import json
+import time
 import traceback
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import config
 import db
 import detector
 import notifier
-from collectors import dart, naver_news, naver_trend
+from collectors import dart, naver_news, naver_trend, price
 
 
 ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
@@ -45,104 +46,176 @@ def safe(job):
 
 
 # ---------------- 작업 ----------------
-@safe
-def job_trend():
-    for s in db.list_stocks():
-        points = naver_trend.fetch_trend(s["name"], s["keywords"])
-        if not points:
+def per_stock(fn):
+    """종목마다 따로 실행해서, 한 종목이 실패해도 다른 종목은 계속 수집합니다."""
+    def job(*a, **kw):
+        for s in db.list_stocks():
+            try:
+                fn(s, *a, **kw)
+            except Exception as e:
+                print(f"[{datetime.now():%H:%M:%S}] {fn.__name__} 실패: {s['name']}")
+                traceback.print_exc()
+                ERRORS.append(hide_secrets(f"{fn.__name__}({s['name']}): {type(e).__name__}: {e}")[:300])
+    job.__name__ = fn.__name__
+    return job
+
+
+def due(key, hours):
+    """마지막 실행 후 hours 시간이 지났으면 True (불필요한 API 호출 줄이기)."""
+    last = db.get_meta(f"done:{key}")
+    return not last or datetime.now() - datetime.fromisoformat(last) >= timedelta(hours=hours)
+
+
+def mark_done(key):
+    db.set_meta(f"done:{key}", datetime.now().isoformat(timespec="seconds"))
+
+
+@per_stock
+def job_trend(s):
+    points = naver_trend.fetch_trend(s["name"], s["keywords"])
+    if not points:
+        return
+    db.replace_trend(s["id"], points)
+    hit = detector.detect_trend_spike(points)
+    if hit:
+        change = f"+{hit['change_pct']}%" if hit["change_pct"] is not None else "급등"
+        msg = (f"📈 [{s['name']}] 네이버 검색량 급증\n"
+               f"{hit['date']} 지수 {hit['latest']:.0f} (최근 {config.TREND_BASELINE_DAYS}일 평균 "
+               f"{hit['mean']}, {change})")
+        if db.record_alert(f"trend:{s['id']}:{hit['date']}", s["id"], "trend", msg):
+            notifier.send(msg)
+
+
+@per_stock
+def job_news(s, pages=1):
+    items = naver_news.fetch_news(s["name"], pages=pages)
+    new = db.insert_news(s["id"], items)
+
+    # 1) 뉴스량 급증
+    since = (datetime.now() - timedelta(days=config.NEWS_BASELINE_DAYS + 1)).strftime("%Y-%m-%d %H:%M:%S")
+    hit = detector.detect_news_spike(db.news_counts(s["id"], since))
+    if hit:
+        msg = (f"📰 [{s['name']}] 뉴스량 급증\n최근 24시간 {hit['recent_24h']}건 "
+               f"(평소 하루 {hit['daily_avg']}건, {hit['ratio']}배)")
+        if db.record_alert(f"newsspike:{s['id']}:{datetime.now():%Y-%m-%d}", s["id"], "news_spike", msg):
+            notifier.send(msg)
+
+    # 2) 신사업 관련 키워드가 들어간 새 기사 (종목별로 묶어서 한 번에)
+    lines = []
+    for it in new:
+        if it["is_new_biz"] and db.record_alert(f"news:{it['link']}", s["id"], "new_biz_news", it["title"]):
+            lines.append(f"• {it['title']}\n  {it['link']}")
+    if lines:
+        notifier.send(f"🆕 [{s['name']}] 신사업 관련 뉴스 {len(lines)}건\n" + "\n".join(lines[:10]))
+
+
+@per_stock
+def job_dart(s):
+    if not s["corp_code"]:
+        return
+    first = not db.recent_disclosures(s["id"], limit=1)  # 처음이면 90일치를 채움
+    new = db.insert_disclosures(s["id"], dart.fetch_disclosures(s["corp_code"], days=90 if first else None))
+    if first:
+        return  # 과거 공시로 알림 폭탄이 가지 않게 첫 수집은 알림 생략
+    for it in new:
+        if not (it["is_new_biz"] or config.DART_ALERT_ALL):
             continue
-        db.replace_trend(s["id"], points)
-        hit = detector.detect_trend_spike(points)
-        if hit:
-            change = f"+{hit['change_pct']}%" if hit["change_pct"] is not None else "급등"
-            msg = (f"📈 [{s['name']}] 네이버 검색량 급증\n"
-                   f"{hit['date']} 지수 {hit['latest']:.0f} (최근 {config.TREND_BASELINE_DAYS}일 평균 "
-                   f"{hit['mean']}, {change})")
-            if db.record_alert(f"trend:{s['id']}:{hit['date']}", s["id"], "trend", msg):
-                notifier.send(msg)
+        icon = "🚨" if it["is_new_biz"] else "📄"
+        msg = f"{icon} [{s['name']}] 공시: {it['report_nm']}\n{dart.VIEW_URL.format(it['rcept_no'])}"
+        if db.record_alert(f"dart:{it['rcept_no']}", s["id"], "dart", msg):
+            notifier.send(msg)
 
 
-@safe
-def job_news(pages=1):
-    for s in db.list_stocks():
-        items = naver_news.fetch_news(s["name"], pages=pages)
-        new = db.insert_news(s["id"], items)
-
-        # 1) 뉴스량 급증
-        since = (datetime.now() - timedelta(days=config.NEWS_BASELINE_DAYS + 1)).strftime("%Y-%m-%d %H:%M:%S")
-        hit = detector.detect_news_spike(db.news_counts(s["id"], since))
-        if hit:
-            msg = (f"📰 [{s['name']}] 뉴스량 급증\n최근 24시간 {hit['recent_24h']}건 "
-                   f"(평소 하루 {hit['daily_avg']}건, {hit['ratio']}배)")
-            if db.record_alert(f"newsspike:{s['id']}:{datetime.now():%Y-%m-%d}", s["id"], "news_spike", msg):
-                notifier.send(msg)
-
-        # 2) 신사업 관련 키워드가 들어간 새 기사 (종목별로 묶어서 한 번에)
-        lines = []
-        for it in new:
-            if it["is_new_biz"] and db.record_alert(f"news:{it['link']}", s["id"], "new_biz_news", it["title"]):
-                lines.append(f"• {it['title']}\n  {it['link']}")
-        if lines:
-            notifier.send(f"🆕 [{s['name']}] 신사업 관련 뉴스 {len(lines)}건\n" + "\n".join(lines[:10]))
+@per_stock
+def job_price(s):
+    if not s["stock_code"]:
+        return
+    last = db.last_price_date(s["id"])
+    since = (date.fromisoformat(last) - timedelta(days=7)) if last else None  # 처음엔 약 3년치
+    db.upsert_prices(s["id"], price.fetch_prices(s["stock_code"], since=since))
 
 
-@safe
-def job_dart():
-    for s in db.list_stocks():
-        if not s["corp_code"]:
-            continue
-        new = db.insert_disclosures(s["id"], dart.fetch_disclosures(s["corp_code"]))
-        for it in new:
-            if not (it["is_new_biz"] or config.DART_ALERT_ALL):
+@per_stock
+def job_financials(s):
+    """DART 분기 실적. 이미 받은 보고서는 건너뛰고, 아직 안 나온 보고서만 다시 확인합니다."""
+    if not s["corp_code"]:
+        return
+    have = {(r["year"], r["reprt"]) for r in db.get_financials(s["id"])}
+    this_year = date.today().year
+    for year in range(this_year - config.FIN_YEARS, this_year + 1):
+        for reprt in dart.REPORTS:
+            if (year, reprt) in have:
                 continue
-            icon = "🚨" if it["is_new_biz"] else "📄"
-            msg = f"{icon} [{s['name']}] 공시: {it['report_nm']}\n{dart.VIEW_URL.format(it['rcept_no'])}"
-            if db.record_alert(f"dart:{it['rcept_no']}", s["id"], "dart", msg):
-                notifier.send(msg)
+            fin = dart.fetch_financials(s["corp_code"], year, reprt)
+            if fin:
+                db.upsert_financials(s["id"], year, reprt, fin["revenue"], fin["op_income"], fin["net_income"])
+            time.sleep(0.1)
 
 
-def run_once(news_pages=1):
+def run_once(news_pages=1, force=False):
     ERRORS.clear()
-    job_trend()
+    if force or due("trend", config.TREND_REFRESH_HOURS):  # 데이터랩은 일 단위라 자주 받을 필요 없음
+        job_trend()
+        mark_done("trend")
     job_news(pages=news_pages)
     job_dart()
+    job_price()
+    if force or due("financials", 24):
+        job_financials()
+        mark_done("financials")
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")
     db.set_meta("last_errors", "\n".join(ERRORS))
     return not ERRORS
 
 
 # ---------------- 종목 관리 ----------------
-def add_stock(name, keywords=None):
+def add_stock(name, keywords=None, code=None, category="", position=0):
+    """code(6자리 종목코드)가 있으면 그걸로 DART 기업을 찾고, 화면 이름은 name 을 씁니다."""
     keywords = keywords or [name]
     corp = None
     if config.DART_API_KEY:
         try:
-            corp = dart.find_corp(name)
+            corp = dart.find_corp(code or name)
         except Exception as e:
             print(f"DART 기업코드 조회 실패: {e}")
-    db.add_stock(corp["corp_name"] if corp else name, keywords,
-                 corp["stock_code"] if corp else None, corp["corp_code"] if corp else None)
+    display = name if code else (corp["corp_name"] if corp else name)
+    db.add_stock(display, keywords, corp["stock_code"] if corp else code,
+                 corp["corp_code"] if corp else None, category, position)
     return corp
 
 
-def sync_stocks(path="stocks.json"):
-    """stocks.json 목록에 맞춰 관심 종목을 추가/삭제합니다 (클라우드 자동 수집용)."""
+def load_stock_file(path="stocks.json"):
     with open(path, encoding="utf-8") as f:
-        wanted = [{"name": w["name"].strip(), "keywords": w.get("keywords") or [w["name"].strip()]}
-                  for w in json.load(f)]
+        raw = json.load(f)
+    out = []
+    for i, w in enumerate(raw):
+        name = w["name"].strip()
+        out.append({"name": name, "code": (w.get("code") or "").strip() or None,
+                    "category": (w.get("category") or "").strip(),
+                    "keywords": w.get("keywords") or [name], "position": i})
+    return out
 
-    def same(stock, name):
-        return name in (stock["name"], stock["stock_code"])
+
+def sync_stocks(path="stocks.json"):
+    """stocks.json 목록에 맞춰 관심 종목을 추가/수정/삭제합니다 (클라우드 자동 수집용)."""
+    wanted = load_stock_file(path)
+
+    def same(stock, w):
+        return bool(w["code"] and stock["stock_code"] == w["code"]) or w["name"] in (stock["name"], stock["stock_code"])
 
     for w in wanted:
-        match = next((s for s in db.list_stocks() if same(s, w["name"])), None)
+        match = next((s for s in db.list_stocks() if same(s, w)), None)
         if match is None:
-            add_stock(w["name"], w["keywords"])
-            print(f"추가됨: {w['name']}")
-        elif match["keywords"] != w["keywords"]:
-            db.set_keywords(match["id"], w["keywords"])
+            add_stock(w["name"], w["keywords"], w["code"], w["category"], w["position"])
+            print(f"추가됨: [{w['category']}] {w['name']}")
+            continue
+        changes = {k: w[k] for k in ("keywords", "category", "position") if match[k] != w[k]}
+        if w["code"] and match["name"] != w["name"]:
+            changes["name"] = w["name"]
+        if changes:
+            db.update_stock(match["id"], **changes)
     for s in db.list_stocks():
-        if not any(same(s, w["name"]) for w in wanted):
+        if not any(same(s, w) for w in wanted):
             db.remove_stock(s["name"])
             print(f"삭제됨: {s['name']}")
 
@@ -153,6 +226,8 @@ def start():
     sched.add_job(job_news, "interval", minutes=30, next_run_time=datetime.now())
     sched.add_job(job_dart, "cron", day_of_week="mon-fri", hour="7-20", minute="*/10")
     sched.add_job(job_trend, "cron", hour="9,15", minute=5)  # 데이터랩은 일 단위라 하루 2번이면 충분
+    sched.add_job(job_price, "cron", day_of_week="mon-fri", hour="9-16", minute="*/30")
+    sched.add_job(job_financials, "cron", hour=8, minute=0)
     print("스케줄러 시작 (Ctrl+C로 종료)")
     sched.start()
 
@@ -166,6 +241,7 @@ def main():
     sub.add_parser("list")
     sub.add_parser("sync", help="stocks.json 목록에 맞춰 종목 추가/삭제")
     o = sub.add_parser("run-once"); o.add_argument("--news-pages", type=int, default=1)
+    o.add_argument("--force", action="store_true", help="검색량·재무도 주기와 상관없이 지금 받기")
     sub.add_parser("start")
     args = p.parse_args()
 
@@ -182,7 +258,7 @@ def main():
     elif args.cmd == "sync":
         sync_stocks()
     elif args.cmd == "run-once":
-        if not run_once(news_pages=args.news_pages):
+        if not run_once(news_pages=args.news_pages, force=args.force):
             raise SystemExit("일부 수집 실패: " + " | ".join(ERRORS))
     elif args.cmd == "start":
         start()

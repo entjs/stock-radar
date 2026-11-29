@@ -32,7 +32,21 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 CREATE INDEX IF NOT EXISTS idx_news_stock_date ON news(stock_id, pub_date);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS price (
+    stock_id INTEGER, date TEXT, close REAL, volume INTEGER,
+    PRIMARY KEY (stock_id, date)
+);
+-- DART 단일회사 주요계정. 값은 보고서 기준 누적(1분기=3개월, 반기=6개월, 3분기=9개월, 사업=12개월)
+CREATE TABLE IF NOT EXISTS financials (
+    stock_id INTEGER, year INTEGER, reprt TEXT, revenue REAL, op_income REAL, net_income REAL,
+    PRIMARY KEY (stock_id, year, reprt)
+);
 """
+
+MIGRATIONS = [  # 예전 DB 파일에 새 칸 추가
+    "ALTER TABLE watchlist ADD COLUMN category TEXT DEFAULT ''",
+    "ALTER TABLE watchlist ADD COLUMN position INTEGER DEFAULT 0",
+]
 
 
 @contextmanager
@@ -49,14 +63,19 @@ def connect(path=None):
 def init_db(path=None):
     with connect(path) as c:
         c.executescript(SCHEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(watchlist)")}
+        for sql in MIGRATIONS:
+            if sql.split("ADD COLUMN ")[1].split()[0] not in cols:
+                c.execute(sql)
 
 
 # --- 관심 종목 ---
-def add_stock(name, keywords, stock_code=None, corp_code=None):
+def add_stock(name, keywords, stock_code=None, corp_code=None, category="", position=0):
     with connect() as c:
         c.execute(
-            "INSERT OR REPLACE INTO watchlist(name, stock_code, corp_code, keywords) VALUES (?,?,?,?)",
-            (name, stock_code, corp_code, ",".join(keywords)),
+            "INSERT OR REPLACE INTO watchlist(name, stock_code, corp_code, keywords, category, position) "
+            "VALUES (?,?,?,?,?,?)",
+            (name, stock_code, corp_code, ",".join(keywords), category, position),
         )
 
 
@@ -66,20 +85,24 @@ def remove_stock(name):
         if not row:
             return False
         sid = row["id"]
-        for t in ("trend", "news", "disclosures", "alerts"):
+        for t in ("trend", "news", "disclosures", "alerts", "price", "financials"):
             c.execute(f"DELETE FROM {t} WHERE stock_id=?", (sid,))
         c.execute("DELETE FROM watchlist WHERE id=?", (sid,))
         return True
 
 
-def set_keywords(stock_id, keywords):
+def update_stock(stock_id, **fields):
+    """keywords / category / position / name 을 바꿉니다."""
+    if "keywords" in fields:
+        fields["keywords"] = ",".join(fields["keywords"])
     with connect() as c:
-        c.execute("UPDATE watchlist SET keywords=? WHERE id=?", (",".join(keywords), stock_id))
+        for k, v in fields.items():
+            c.execute(f"UPDATE watchlist SET {k}=? WHERE id=?", (v, stock_id))
 
 
 def list_stocks():
     with connect() as c:
-        rows = c.execute("SELECT * FROM watchlist ORDER BY name").fetchall()
+        rows = c.execute("SELECT * FROM watchlist ORDER BY position, name").fetchall()
     return [dict(r) | {"keywords": r["keywords"].split(",")} for r in rows]
 
 
@@ -188,3 +211,37 @@ def get_meta(key):
     with connect() as c:
         row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
     return row["value"] if row else None
+
+
+# --- 주가 ---
+def upsert_prices(stock_id, rows):
+    with connect() as c:
+        c.executemany("INSERT OR REPLACE INTO price(stock_id, date, close, volume) VALUES (?,?,?,?)",
+                      [(stock_id, r["date"], r["close"], r["volume"]) for r in rows])
+
+
+def get_prices(stock_id):
+    with connect() as c:
+        rows = c.execute("SELECT date, close, volume FROM price WHERE stock_id=? ORDER BY date",
+                         (stock_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def last_price_date(stock_id):
+    with connect() as c:
+        row = c.execute("SELECT MAX(date) d FROM price WHERE stock_id=?", (stock_id,)).fetchone()
+    return row["d"]
+
+
+# --- 재무 (DART) ---
+def upsert_financials(stock_id, year, reprt, revenue, op_income, net_income):
+    with connect() as c:
+        c.execute("INSERT OR REPLACE INTO financials VALUES (?,?,?,?,?,?)",
+                  (stock_id, year, reprt, revenue, op_income, net_income))
+
+
+def get_financials(stock_id):
+    with connect() as c:
+        rows = c.execute("SELECT year, reprt, revenue, op_income, net_income FROM financials "
+                         "WHERE stock_id=? ORDER BY year", (stock_id,)).fetchall()
+    return [dict(r) for r in rows]

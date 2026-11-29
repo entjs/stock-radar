@@ -1,5 +1,9 @@
 """웹 대시보드:  streamlit run dashboard.py
 
+- 왼쪽: 카테고리 → 종목 내비게이션
+- 전체/카테고리 화면: 요약 카드 + 종목 표
+- 종목 화면: 재무 요약 · 최신 뉴스 · 검색량 vs 주가 · 급증 후 주가 · 검색량 vs 매출
+
 API 키가 없으면(= 공개 사이트) 읽기 전용으로 동작합니다.
 GitHub Actions 가 30분마다 모은 데이터(DATA_URL)를 받아와 보여 주고, 5분마다 새로고침합니다.
 """
@@ -9,119 +13,169 @@ import tempfile
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import altair as alt
 import pandas as pd
 import streamlit as st
 
+import analysis
 import config
 import db
 import detector
 import main as radar
+from collectors import dart
 
 PUBLIC = not config.NAVER_CLIENT_ID  # 키가 없으면 수집 버튼을 숨긴 공개용 화면
 KST = timezone(timedelta(hours=9))   # 클라우드 서버는 UTC 라서 한국 시간을 직접 씁니다
 
 st.set_page_config(page_title="주식 트래픽 레이더", page_icon="📡", layout="wide",
-                   initial_sidebar_state="collapsed" if PUBLIC else "expanded")
+                   initial_sidebar_state="expanded")
+
+QP = st.query_params
+DARK = QP.get("theme") == "dark"
+CAT = QP.get("cat", "")
+STOCK = QP.get("stock", "")
+
+
+def href(**kw):
+    """현재 테마를 유지한 채 다른 화면으로 가는 링크."""
+    params = {k: v for k, v in kw.items() if v}
+    if DARK:
+        params["theme"] = "dark"
+    return "?" + urlencode(params) if params else "?"
+
 
 # ---------- 스타일 ----------
 st.markdown("""
 <style>
 @import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
 :root {
-  --bg: #f2f4f6; --card: #ffffff; --line: #e5e8eb; --text: #191f28; --sub: #6b7684; --muted: #8b95a1;
-  --blue: #3182f6; --blue-soft: #e8f3ff; --red: #f04452; --red-soft: #ffeeee; --green: #03b26c;
+  --bg: #f6f7f5; --card: #ffffff; --line: #e6e8e3; --text: #18201a; --sub: #5f6b62; --muted: #8a948c;
+  --brand: #1f4a2e; --brand-2: #2f6b3f; --brand-soft: #e4f0dc; --brand-ink: #2c5a1f;
+  --nav: #1f4a2e; --nav-text: #d7e4d9; --nav-muted: #8fb09a; --nav-active-bg: #ffffff; --nav-active: #1f4a2e;
+  --up: #d6453d; --up-soft: #fdecea; --down: #2f6fd6; --down-soft: #e8f0fd; --warn-bg: #f8e9e6; --warn: #b1452f;
 }
 html, body, [class*="css"], .stApp, button, input, textarea { font-family: "Pretendard Variable", Pretendard, -apple-system, sans-serif !important; }
-.stApp { background: var(--bg); }
-.block-container { max-width: 1200px; padding-top: 2.2rem; padding-bottom: 4rem; }
+.stApp { background: var(--bg); color: var(--text); }
+.block-container { max-width: 1320px; padding-top: 1.6rem; padding-bottom: 4rem; }
 [data-testid="stAppDeployButton"], footer { display: none !important; }
 header[data-testid="stHeader"] { background: transparent; }
-[class*="st-key-card-"] {
-  background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 20px 22px 14px;
-}
+[data-testid="stExpandSidebarButton"] { background: var(--nav) !important; border-radius: 8px; }
+[data-testid="stExpandSidebarButton"] svg { color: #fff !important; }
 
-.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
-.top h1 { font-size: 26px; font-weight: 800; color: var(--text); margin: 0; padding: 0; letter-spacing: -0.5px; }
-.top .desc { color: var(--sub); font-size: 14px; margin-top: 4px; }
-.live { display: inline-flex; align-items: center; gap: 8px; background: var(--card); border: 1px solid var(--line);
-        border-radius: 999px; padding: 7px 14px; font-size: 13px; color: var(--sub); }
-.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(3,178,108,.15); }
-.live b { color: var(--text); font-weight: 600; }
-.warn { background: var(--red-soft); color: var(--red); border-radius: 12px; padding: 10px 14px; font-size: 14px; margin-bottom: 14px; }
+/* 사이드바 내비게이션 */
+[data-testid="stSidebar"] { background: var(--nav) !important; }
+[data-testid="stSidebar"] > div { background: var(--nav) !important; }
+[data-testid="stSidebarHeader"] { height: 8px; padding: 0; }
+[data-testid="stSidebarCollapseButton"] svg, [data-testid="stSidebarCollapsedControl"] svg { color: var(--nav-muted) !important; }
+[data-testid="stSidebar"] .stMarkdown, [data-testid="stSidebar"] label, [data-testid="stSidebar"] p { color: var(--nav-text) !important; }
+.nav { font-size: 14px; }
+.nav .brand { color: #fff; font-weight: 800; font-size: 17px; padding: 4px 10px 14px; letter-spacing: -0.3px; }
+.nav .sec { color: var(--nav-muted); font-size: 11.5px; font-weight: 600; padding: 14px 10px 6px; }
+.nav a { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--nav-text) !important;
+         text-decoration: none !important; padding: 9px 12px; border-radius: 10px; margin: 1px 0; }
+.nav a:hover { background: rgba(255,255,255,0.08); }
+.nav a.active { background: var(--nav-active-bg); color: var(--nav-active) !important; font-weight: 700; }
+.nav a.sub { padding: 6px 12px 6px 28px; font-size: 13px; color: var(--nav-muted) !important; }
+.nav a.sub.active { background: rgba(255,255,255,0.14); color: #fff !important; font-weight: 600; }
+.nav .cnt { font-size: 11px; background: rgba(255,255,255,0.12); color: var(--nav-text); border-radius: 999px; padding: 1px 8px; }
+.nav a.active .cnt { background: var(--brand); color: #fff; }
+.nav .foot { margin-top: 18px; background: rgba(255,255,255,0.07); border-radius: 12px; padding: 12px 14px;
+             color: var(--nav-muted); font-size: 12px; line-height: 1.6; }
+.nav .foot b { color: #fff; font-weight: 600; }
 
-.stock-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
-.stock-head .name { font-size: 22px; font-weight: 700; color: var(--text); }
-.stock-head .code { font-size: 14px; color: var(--muted); }
-.chip { display: inline-block; font-size: 12px; color: var(--sub); background: var(--card); border: 1px solid var(--line);
-        border-radius: 999px; padding: 2px 10px; margin-right: 4px; }
+/* 상단 */
+.warnbar { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 10px 16px; font-size: 13.5px; margin-bottom: 16px; }
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.crumb { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; }
+.head h1 { font-size: 27px; font-weight: 800; color: var(--text); margin: 0; padding: 0; letter-spacing: -0.6px; }
+.head .desc { margin-top: 6px; font-size: 13.5px; color: var(--sub); }
+.head .desc mark, .hl { background: var(--brand-soft); color: var(--brand-ink); padding: 1px 6px; border-radius: 4px; }
+.tools { display: flex; gap: 8px; align-items: center; }
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--brand-ink); background: var(--brand-soft);
+        border-radius: 8px; padding: 5px 10px; font-weight: 600; }
+.iconbtn { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px;
+           border: 1px solid var(--line); background: var(--card); text-decoration: none !important; font-size: 14px; }
+.iconbtn:hover { border-color: var(--brand-2); }
 
-.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+/* 카드 */
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
 @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
-.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 18px 20px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; min-height: 118px; }
 .kpi .label { font-size: 13px; color: var(--sub); }
-.kpi .value { font-size: 28px; font-weight: 700; color: var(--text); margin-top: 6px; letter-spacing: -0.5px; }
-.kpi .value small { font-size: 15px; font-weight: 500; color: var(--sub); margin-left: 2px; }
-.kpi .delta { font-size: 13px; margin-top: 4px; color: var(--muted); }
-.kpi .up { color: var(--red); font-weight: 600; }
-.kpi .down { color: var(--blue); font-weight: 600; }
+.kpi .value { font-size: 28px; font-weight: 800; color: var(--text); margin-top: 8px; letter-spacing: -0.5px; }
+.kpi .value small { font-size: 14px; font-weight: 600; color: var(--sub); margin-left: 3px; }
+.kpi .note { font-size: 12.5px; margin-top: 6px; color: var(--muted); }
+.kpi.main { background: var(--brand); border-color: var(--brand); }
+.kpi.main .label, .kpi.main .note { color: #cfe0d3; }
+.kpi.main .value, .kpi.main .value small { color: #fff; }
+.up { color: var(--up) !important; font-weight: 700; }
+.down { color: var(--down) !important; font-weight: 700; }
+.kpi.main .up, .kpi.main .down { color: #fff !important; }
 
-.card-title { font-size: 17px; font-weight: 700; color: var(--text); margin-bottom: 2px; }
-.card-sub { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+[class*="st-key-card-"] { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px 14px; }
+.ctitle { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.ctitle .ic { width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--line); display: flex; align-items: center;
+              justify-content: center; font-size: 15px; }
+.ctitle .t { font-size: 16px; font-weight: 700; color: var(--text); }
+.ctitle .s { font-size: 12.5px; color: var(--muted); }
 
-.list a.item { display: block; text-decoration: none !important; padding: 13px 4px; border-bottom: 1px solid var(--line); }
+/* 표 */
+.tw { overflow-x: auto; }
+table.grid { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+table.grid th { text-align: left; font-weight: 600; font-size: 12px; color: var(--muted); padding: 9px 8px;
+                border-bottom: 1px solid var(--line); background: var(--bg); }
+table.grid td, table.grid th { white-space: nowrap; }
+table.grid td { padding: 11px 8px; border-bottom: 1px solid var(--line); color: var(--text); }
+table.grid tr:last-child td { border-bottom: none; }
+table.grid .r { text-align: right; }
+table.grid a { color: var(--text) !important; text-decoration: none !important; font-weight: 600; }
+table.grid a:hover { color: var(--brand-2) !important; }
+.badge { display: inline-block; font-size: 11.5px; font-weight: 600; border-radius: 6px; padding: 2px 8px;
+         background: var(--brand-soft); color: var(--brand-ink); border: 1px solid rgba(47,107,63,0.18); }
+.badge.red { background: var(--up-soft); color: var(--up); border-color: transparent; }
+.dim { color: var(--muted); }
+
+/* 목록 */
+.list a.item { display: block; text-decoration: none !important; padding: 11px 2px; border-bottom: 1px solid var(--line); }
 .list a.item:last-child { border-bottom: none; }
-.list a.item:hover .t { color: var(--blue); }
-.list .t { font-size: 15px; font-weight: 500; color: var(--text); line-height: 1.45; }
-.list .m { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-.badge { display: inline-block; font-size: 11.5px; font-weight: 600; border-radius: 6px; padding: 2px 7px; margin-right: 6px; vertical-align: 1px; }
-.badge.biz { color: var(--red); background: var(--red-soft); }
-.badge.info { color: var(--blue); background: var(--blue-soft); }
-.empty { color: var(--muted); font-size: 14px; padding: 18px 4px; }
-
-.st-key-theme-toggle { margin-bottom: -6px; }
-.st-key-theme-toggle button { border-radius: 999px; padding: 4px 14px; min-height: 0; font-size: 13px;
-  background: var(--card); color: var(--sub); border: 1px solid var(--line); }
-.st-key-theme-toggle button:hover { color: var(--blue); border-color: var(--blue); }
-[role="tab"] { font-size: 15px; font-weight: 600; }
+.list a.item:hover .t { color: var(--brand-2); }
+.list .t { font-size: 14.5px; font-weight: 500; color: var(--text); line-height: 1.45; }
+.list .m { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.empty { color: var(--muted); font-size: 14px; padding: 16px 2px; }
+.mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.mini > div { background: var(--bg); border-radius: 10px; padding: 10px 12px; }
+.mini .l { font-size: 12px; color: var(--muted); }
+.mini .v { font-size: 17px; font-weight: 700; color: var(--text); margin-top: 2px; }
+.mini .n { font-size: 12px; margin-top: 2px; }
+.caption { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+[role="tab"] { font-size: 14.5px; font-weight: 600; }
+.stButton button { border-radius: 9px; }
 </style>
 """, unsafe_allow_html=True)
 
-
-# ---------- 다크 모드 (방문자별, 주소의 ?theme=dark 로 기억) ----------
-DARK = st.query_params.get("theme") == "dark"
 if DARK:
     st.markdown("""
 <style>
 :root {
-  --bg: #101113; --card: #1b1d22; --line: #2c2f36; --text: #eceef1; --sub: #a3abb6; --muted: #7d8592;
-  --blue: #5b9dff; --blue-soft: #1b2b45; --red: #ff6b76; --red-soft: #3a1f23; --green: #2fcf8c;
+  --bg: #0f1411; --card: #171e19; --line: #26302a; --text: #e8ede9; --sub: #a7b3aa; --muted: #7f8b83;
+  --brand: #2f6b3f; --brand-2: #6fb37f; --brand-soft: #1f3324; --brand-ink: #a9d8b3;
+  --nav: #0b120d; --nav-active-bg: #2f6b3f; --nav-active: #ffffff;
+  --up: #ff6b62; --up-soft: #3a1f1d; --down: #6aa2ff; --down-soft: #1b2740; --warn-bg: #3a221d; --warn: #ff9a85;
 }
-.stApp, [data-testid="stSidebar"], [data-testid="stSidebarContent"] { background: var(--bg) !important; color: var(--text); }
-.stApp p, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp span { color: inherit; }
+.stApp p, .stApp label, .stApp span { color: inherit; }
 .stMarkdown, [data-testid="stWidgetLabel"] { color: var(--text) !important; }
-header[data-testid="stHeader"] button, header[data-testid="stHeader"] svg,
-[data-testid="stSidebarCollapsedControl"] svg { color: var(--sub) !important; fill: var(--sub); }
 [role="tab"] { color: var(--sub) !important; }
-[role="tab"][aria-selected="true"] { color: var(--blue) !important; }
+[role="tab"][aria-selected="true"] { color: var(--brand-2) !important; }
 .stButton button, [data-testid="stButtonGroup"] button, [data-testid="stFormSubmitButton"] button {
-  background: var(--card) !important; color: var(--sub) !important; border-color: var(--line) !important;
-}
-[data-testid="stButtonGroup"] button[aria-checked="true"] { background: var(--blue-soft) !important;
-  color: var(--blue) !important; border-color: var(--blue) !important; }
-.stButton button[kind="primary"] { background: var(--blue) !important; color: #fff !important; border: none !important; }
-[data-testid="stForm"] { border-color: var(--line) !important; }
+  background: var(--card) !important; color: var(--sub) !important; border-color: var(--line) !important; }
+[data-testid="stButtonGroup"] button[aria-checked="true"] { background: var(--brand-soft) !important;
+  color: var(--brand-ink) !important; border-color: var(--brand-2) !important; }
 input, textarea { background: var(--card) !important; color: var(--text) !important; }
-[data-testid="stAlert"] { background: var(--card) !important; color: var(--text) !important; }
 </style>
 """, unsafe_allow_html=True)
 
-with st.container(key="theme-toggle"):
-    if st.button("☀️ 라이트 모드" if DARK else "🌙 다크 모드", key="theme_btn"):
-        st.query_params["theme"] = "light" if DARK else "dark"
-        st.rerun()
 
 # ---------- 데이터 준비 ----------
 @st.cache_data(ttl=300, show_spinner=False)
@@ -160,7 +214,7 @@ db.init_db()
 
 # ---------- 도우미 ----------
 def esc(s):
-    return html.escape(str(s or ""))
+    return html.escape(str(s if s is not None else ""))
 
 
 def safe_link(url):
@@ -168,16 +222,13 @@ def safe_link(url):
 
 
 def ago(ts, now):
-    """'YYYY-MM-DD HH:MM:SS' -> '3시간 전'"""
     try:
         t = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")
     except (TypeError, ValueError):
         return ts or ""
     sec = (now - t).total_seconds()
-    if sec < 60:
-        return "방금"
     if sec < 3600:
-        return f"{int(sec // 60)}분 전"
+        return f"{max(int(sec // 60), 0)}분 전"
     if sec < 86400:
         return f"{int(sec // 3600)}시간 전"
     if sec < 86400 * 7:
@@ -189,217 +240,426 @@ def ymd(s):
     return f"{s[:4]}.{s[4:6]}.{s[6:8]}" if s and len(s) == 8 else (s or "")
 
 
+def won(v):
+    """원 → '2.35조' / '5,290억'"""
+    if v is None:
+        return "—"
+    eok = v / 1e8
+    if abs(eok) >= 10000:
+        return f"{eok / 10000:,.2f}조"
+    return f"{eok:,.0f}억"
+
+
+def pct(v, digits=1, plus=True):
+    if v is None:
+        return '<span class="dim">—</span>'
+    cls, arrow = ("up", "▲") if v > 0 else (("down", "▼") if v < 0 else ("dim", ""))
+    return f'<span class="{cls}">{arrow}{abs(v):.{digits}f}%</span>'
+
+
+def short_q(period):
+    """'2026 Q3' -> '26.3Q'"""
+    try:
+        y, q = period.split(" Q")
+        return f"{y[2:]}.{q}Q"
+    except (AttributeError, ValueError):
+        return period or ""
+
+
 def card(key):
     return st.container(key=f"card-{key}")
 
 
-ALERT_KIND = {"trend": ("검색량 급증", "biz"), "news_spike": ("뉴스량 급증", "biz"),
-              "new_biz_news": ("신사업 뉴스", "info"), "dart": ("공시", "info")}
+def ctitle(icon, title, sub=""):
+    st.markdown(f'<div class="ctitle"><div class="ic">{icon}</div><div><div class="t">{title}</div>'
+                f'<div class="s">{sub}</div></div></div>', unsafe_allow_html=True)
+
+
+def kpi(label, value, unit="", note="", main=False):
+    return (f'<div class="kpi{" main" if main else ""}"><div class="label">{label}</div>'
+            f'<div class="value">{value}<small>{unit}</small></div><div class="note">{note}</div></div>')
+
+
+AX = dict(labelColor="#8a948c", titleColor="#8a948c", gridColor="#8a948c26", domainColor="#8a948c44",
+          tickColor="#8a948c44", labelFontSize=11, titleFontSize=11, titleFontWeight=500)
+GREEN, GREEN2, RED, BLUE = "#2f6b3f", "#7fb069", "#d6453d", "#2f6fd6"
+
+
+def chart(c, height):
+    return c.properties(height=height).configure_view(strokeWidth=0).configure(background="transparent")
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def stock_stats(stock_id, db_path, stamp):
+    """종목 표·요약 카드용 지표 (검색량 변화, 주가 등락, 매출 증가율)."""
+    trend, prices = db.get_trend(stock_id), db.get_prices(stock_id)
+    out = {"trend_chg": None, "trend_latest": None, "ret1": None, "ret20": None, "close": None,
+           "rev_yoy": None, "rev_period": None, "spike": False}
+    if len(trend) >= 35:
+        recent = [p["ratio"] for p in trend[-7:]]
+        base = [p["ratio"] for p in trend[-35:-7]]
+        avg, r7 = sum(base) / len(base), sum(recent) / len(recent)
+        out["trend_latest"] = r7
+        out["trend_chg"] = (r7 / avg - 1) * 100 if avg else None
+        out["spike"] = bool(detector.detect_trend_spike([{"date": p["date"], "ratio": p["ratio"]} for p in trend]))
+    if len(prices) >= 2:
+        c = [p["close"] for p in prices]
+        out["close"] = c[-1]
+        out["ret1"] = (c[-1] / c[-2] - 1) * 100
+        if len(c) >= 21:
+            out["ret20"] = (c[-1] / c[-21] - 1) * 100
+    q = analysis.yoy(dart.to_quarters(db.get_financials(stock_id)))
+    q = [x for x in q if x.get("revenue_yoy") is not None]
+    if q:
+        out["rev_yoy"], out["rev_period"] = q[-1]["revenue_yoy"], q[-1]["period"]
+    return out
+
 
 now = datetime.now(KST).replace(tzinfo=None)
 stocks = db.list_stocks()
 last_run = db.get_meta("last_run")
+cats = []
+for s in stocks:
+    c = s.get("category") or "기타"
+    if c not in cats:
+        cats.append(c)
+by_cat = {c: [s for s in stocks if (s.get("category") or "기타") == c] for c in cats}
+stamp = last_run or ""
 
-# ---------- 사이드바 (내 PC 에서만: 종목 관리) ----------
-if not PUBLIC:
-    with st.sidebar:
-        st.subheader("관심 종목 관리")
-        with st.form("add", clear_on_submit=True):
-            name = st.text_input("종목명", placeholder="예: 에코프로")
-            kws = st.text_input("검색 키워드 (쉼표 구분, 비우면 종목명)", placeholder="에코프로, 에코프로 주가")
-            if st.form_submit_button("종목 추가", use_container_width=True) and name.strip():
-                corp = radar.add_stock(name.strip(), [k.strip() for k in kws.split(",") if k.strip()])
-                st.success(f"{name} 추가됨" + ("" if corp else " (공시 추적 제외: DART 코드 없음)"))
-                stocks = db.list_stocks()
-        if st.button("지금 수집 실행", type="primary", use_container_width=True, disabled=not stocks):
-            with st.spinner("수집 중…"):
-                radar.run_once()
-            st.rerun()
+# ---------- 사이드바: 카테고리 → 종목 ----------
+with st.sidebar:
+    nav = ['<div class="nav"><div class="brand">📡 트래픽 레이더</div>', '<div class="sec">개요</div>',
+           f'<a href="{href()}" target="_self" class="{"active" if not CAT and not STOCK else ""}">'
+           f'전체 현황<span class="cnt">{len(stocks)}</span></a>', '<div class="sec">소비재 카테고리</div>']
+    for c in cats:
+        active = CAT == c and not STOCK
+        nav.append(f'<a href="{href(cat=c)}" target="_self" class="{"active" if active else ""}">{esc(c)}'
+                   f'<span class="cnt">{len(by_cat[c])}</span></a>')
+        for s in by_cat[c]:
+            a = STOCK == s["name"]
+            nav.append(f'<a class="sub{" active" if a else ""}" href="{href(cat=c, stock=s["name"])}" '
+                       f'target="_self">{esc(s["name"])}</a>')
+    nav.append(f'<div class="foot">마지막 수집<br><b>{esc(last_run or "-")}</b><br>'
+               f'{"30분마다 자동 수집" if PUBLIC else "내 PC 모드"}</div></div>')
+    st.markdown("".join(nav), unsafe_allow_html=True)
+
+    if not PUBLIC:
+        with st.expander("종목 관리 (내 PC)"):
+            st.caption("공개 사이트 종목은 stocks.json 으로 관리합니다.")
+            if st.button("지금 수집 실행", type="primary", use_container_width=True, disabled=not stocks):
+                with st.spinner("수집 중…"):
+                    radar.run_once()
+                st.rerun()
+
 
 # ---------- 상단 ----------
-status = f"<b>{esc(last_run)}</b> 업데이트" if last_run else "아직 수집 전"
-refresh = " · 30분마다 자동 수집" if PUBLIC else ""
-st.markdown(f"""
-<div class="top">
-  <div>
-    <h1>📡 주식 트래픽 레이더</h1>
-    <div class="desc">네이버 검색량·뉴스와 DART 공시로 관심 종목의 이상 신호를 찾아요</div>
-  </div>
-  <div class="live"><span class="dot"></span>{status}{refresh}</div>
-</div>
-""", unsafe_allow_html=True)
-
-if db.get_meta("last_errors"):
-    st.markdown('<div class="warn">마지막 수집에서 일부 데이터를 받지 못했습니다. 잠시 후 다시 시도됩니다.</div>',
-                unsafe_allow_html=True)
-
-if not stocks:
-    st.info("추적할 종목이 없습니다. " + ("stocks.json 에 종목을 추가하세요." if PUBLIC
-                                        else "왼쪽에서 종목을 추가한 뒤 ‘지금 수집 실행’을 누르세요."))
-    st.stop()
-
-names = [s["name"] for s in stocks]
-sel = st.pills("종목", names, default=names[0], label_visibility="collapsed") or names[0]
-stock = next(s for s in stocks if s["name"] == sel)
-sid = stock["id"]
-
-trend = db.get_trend(sid)
-news = db.recent_news(sid, limit=1000)
-disc = db.recent_disclosures(sid, limit=50)
-
-chips = "".join(f'<span class="chip">{esc(k)}</span>' for k in stock["keywords"])
-st.markdown(f"""
-<div class="stock-head">
-  <span class="name">{esc(stock['name'])}</span>
-  <span class="code">{esc(stock['stock_code'] or '')}</span>
-  <span>{chips}</span>
+def header(crumb, title, desc):
+    toggle = ("?" + urlencode({k: v for k, v in {"cat": CAT, "stock": STOCK}.items() if v})) if DARK else \
+        ("?" + urlencode({**{k: v for k, v in {"cat": CAT, "stock": STOCK}.items() if v}, "theme": "dark"}))
+    icon, tip = ("☀️", "라이트 모드") if DARK else ("🌙", "다크 모드")
+    if db.get_meta("last_errors"):
+        st.markdown('<div class="warnbar">⚠ 마지막 수집에서 일부 데이터를 받지 못했습니다. 다음 수집 때 다시 시도합니다.</div>',
+                    unsafe_allow_html=True)
+    st.markdown(f"""
+<div class="head">
+  <div><div class="crumb">{crumb}</div><h1>{title}</h1><div class="desc">{desc}</div></div>
+  <div class="tools"><span class="pill">🗓 기준 {esc(last_run or '-')}</span>
+    <a class="iconbtn" href="{toggle}" target="_self" title="{tip}">{icon}</a></div>
 </div>""", unsafe_allow_html=True)
 
-# ---------- 요약 카드 ----------
-def kpi(label, value, unit="", delta=""):
-    return (f'<div class="kpi"><div class="label">{label}</div>'
-            f'<div class="value">{value}<small>{unit}</small></div><div class="delta">{delta}</div></div>')
+
+if not stocks:
+    header("개요", "주식 트래픽 레이더", "추적할 종목이 없습니다. stocks.json 에 종목을 추가하세요.")
+    st.stop()
+
+stock = next((s for s in stocks if s["name"] == STOCK), None)
 
 
-if trend:
-    latest = trend[-1]
-    base = [p["ratio"] for p in trend[-29:-1]]
-    avg = sum(base) / len(base) if base else 0
-    if avg:
-        pct = (latest["ratio"] - avg) / avg * 100
-        cls, arrow = ("up", "▲") if pct >= 0 else ("down", "▼")
-        t_delta = f'<span class="{cls}">{arrow} {abs(pct):.0f}%</span> 28일 평균 대비'
-    else:
-        t_delta = "비교할 기간이 부족해요"
-    t_val, t_delta = f"{latest['ratio']:.0f}", f"{t_delta} · {latest['date'][5:].replace('-', '/')}"
-else:
-    t_val, t_delta = "-", "아직 수집 전"
+# =====================================================================
+# 전체 / 카테고리 화면
+# =====================================================================
+def overview():
+    scope = by_cat.get(CAT, stocks) if CAT else stocks
+    title = CAT if CAT else "전체 현황"
+    header(f"개요 · {esc(CAT or '전체')}", esc(title),
+           f'<mark>소비재 {len(scope)}개 종목</mark> — 검색 트래픽이 주가·매출로 이어지는지 추적합니다')
+    stats = {s["id"]: stock_stats(s["id"], config.DB_PATH, stamp) for s in scope}
 
-day_ago, week_ago = now - timedelta(hours=24), now - timedelta(days=7)
-fmt = "%Y-%m-%d %H:%M:%S"
-n24 = sum(1 for n in news if n["pub_date"] >= day_ago.strftime(fmt))
-spike = detector.detect_news_spike([n["pub_date"] for n in news], now=now)
-n_base = [n for n in news if week_ago.strftime(fmt) <= n["pub_date"] < day_ago.strftime(fmt)]
-n_avg = len(n_base) / 6 if n_base else 0
-if not n_avg:
-    n_delta = "평소 수치를 모으는 중"   # 기준이 쌓이기 전엔 배수를 보여주지 않음
-elif spike:
-    n_delta = f'<span class="up">평소의 {spike["ratio"]:g}배</span> · 하루 {n_avg:.0f}건'
-else:
-    n_delta = f"평소 하루 {n_avg:.0f}건"
+    spikes = [s for s in scope if stats[s["id"]]["spike"]]
+    r20 = [stats[s["id"]]["ret20"] for s in scope if stats[s["id"]]["ret20"] is not None]
+    tchg = [stats[s["id"]]["trend_chg"] for s in scope if stats[s["id"]]["trend_chg"] is not None]
+    week = (now - timedelta(days=7)).strftime("%Y-%m-%d %H:%M:%S")
+    biz = sum(1 for s in scope for n in db.recent_news(s["id"], limit=300) if n["is_new_biz"] and n["pub_date"] >= week)
+    avg = (lambda xs: sum(xs) / len(xs) if xs else None)
+    st.markdown('<div class="kpis">'
+                + kpi("추적 종목", len(scope), "개", f"카테고리 {len({s.get('category') for s in scope})}개", main=True)
+                + kpi("검색량 급증 종목", len(spikes), "개",
+                      ", ".join(esc(s["name"]) for s in spikes[:3]) or "최근 급증 없음")
+                + kpi("평균 검색량 변화", f"{avg(tchg):+.0f}" if tchg else "—", "%", "최근 7일 vs 이전 28일 평균")
+                + kpi("평균 주가 등락", f"{avg(r20):+.1f}" if r20 else "—", "%",
+                      f"20거래일 · 신사업 뉴스 {biz}건(7일)")
+                + "</div>", unsafe_allow_html=True)
 
-biz7 = sum(1 for n in news if n["is_new_biz"] and n["pub_date"] >= week_ago.strftime(fmt))
-d7_from = (now - timedelta(days=7)).strftime("%Y%m%d")
-d7 = [d for d in disc if d["rcept_dt"] >= d7_from]
-d7_biz = sum(1 for d in d7 if d["is_new_biz"])
-
-st.markdown('<div class="kpis">'
-            + kpi("검색량 지수", t_val, "", t_delta)
-            + kpi("최근 24시간 뉴스", n24, "건", n_delta)
-            + kpi("신사업 관련 뉴스", biz7, "건", "최근 7일 · 키워드 기준")
-            + kpi("공시", len(d7), "건", f'최근 7일 · <span class="up">신사업 {d7_biz}건</span>' if d7_biz
-                  else "최근 7일")
-            + "</div>", unsafe_allow_html=True)
-
-# ---------- 차트 ----------
-BLUE, GRAY = "#3182f6", "#b0b8c1"
-axis = dict(labelColor="#8b95a1", titleColor="#8b95a1", gridColor="#8b95a133", domainColor="#8b95a144",
-            tickColor="#8b95a144", labelFontSize=11)
-
-c1, c2 = st.columns([2, 1], gap="medium")
-with c1, card("trend"):
-    st.markdown('<div class="card-title">검색량 추이</div>'
-                '<div class="card-sub">네이버 데이터랩 · 기간 내 최댓값 = 100 · 하루 늦게 반영</div>',
-                unsafe_allow_html=True)
-    if trend:
-        df = pd.DataFrame(trend)
-        df["date"] = pd.to_datetime(df["date"])
-        df["avg"] = df["ratio"].rolling(28).mean()
-        x = alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", tickCount=8, **axis))
-        area = alt.Chart(df).mark_area(
-            line={"color": BLUE, "strokeWidth": 2},
-            color=alt.Gradient(gradient="linear", x1=1, x2=1, y1=1, y2=0,
-                               stops=[alt.GradientStop(color="rgba(49,130,246,0.02)", offset=0),
-                                      alt.GradientStop(color="rgba(49,130,246,0.28)", offset=1)]),
-        ).encode(x=x, y=alt.Y("ratio:Q", title=None, scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(**axis)),
-                 tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"),
-                          alt.Tooltip("ratio:Q", title="검색량", format=".0f")])
-        avg_line = alt.Chart(df).mark_line(color=GRAY, strokeDash=[4, 4], strokeWidth=1.5).encode(
-            x=x, y="avg:Q", tooltip=[alt.Tooltip("avg:Q", title="28일 평균", format=".1f")])
-        st.altair_chart((area + avg_line).properties(height=260).configure_view(strokeWidth=0)
-                        .configure(background="transparent"), use_container_width=True)
-        st.markdown('<div class="card-sub">— 파란 영역: 검색량 &nbsp;·&nbsp; 점선: 28일 평균</div>',
+    left, right = st.columns([4, 8], gap="medium")
+    with left, card("cat-traffic"):
+        ctitle("📈", "카테고리별 검색량·주가 변화", "검색량: 최근 7일 vs 이전 28일 · 주가: 20거래일")
+        rows = []
+        for c in ([CAT] if CAT else cats):
+            vals = [stats_all(s)["trend_chg"] for s in by_cat[c]]
+            vals = [v for v in vals if v is not None]
+            r = [stats_all(s)["ret20"] for s in by_cat[c]]
+            r = [v for v in r if v is not None]
+            rows.append({"카테고리": c, "검색량": round(avg(vals), 1) if vals else 0,
+                         "주가20일": round(avg(r), 1) if r else 0})
+        df = pd.DataFrame(rows)
+        if CAT:
+            df = pd.DataFrame([{"카테고리": s["name"], "검색량": round(stats[s["id"]]["trend_chg"] or 0, 1),
+                                "주가20일": round(stats[s["id"]]["ret20"] or 0, 1)} for s in scope])
+        long = df.melt("카테고리", var_name="지표", value_name="값")
+        bars = alt.Chart(long).mark_bar(cornerRadius=3, size=12).encode(
+            y=alt.Y("카테고리:N", title=None, sort=None, axis=alt.Axis(**AX)),
+            x=alt.X("값:Q", title="%", axis=alt.Axis(**AX)),
+            yOffset="지표:N",
+            color=alt.Color("지표:N", scale=alt.Scale(domain=["검색량", "주가20일"], range=[GREEN, GREEN2]),
+                            legend=alt.Legend(orient="bottom", title=None, labelColor="#8a948c")),
+            tooltip=["카테고리", "지표", alt.Tooltip("값:Q", format="+.1f")])
+        st.altair_chart(chart(bars, 60 + 48 * len(df)), use_container_width=True)
+        st.markdown('<div class="caption">검색량은 대표 브랜드 키워드 기준(네이버 데이터랩), 주가는 최근 20거래일 등락률입니다.</div>',
                     unsafe_allow_html=True)
-    else:
-        st.markdown('<div class="empty">아직 수집된 검색량이 없어요.</div>', unsafe_allow_html=True)
 
-with c2, card("newsbar"):
-    st.markdown('<div class="card-title">일별 뉴스 건수</div>'
-                '<div class="card-sub">최근 14일 · 수집된 기사 기준</div>', unsafe_allow_html=True)
-    counts = detector.daily_counts([n["pub_date"] for n in news])
-    if counts:
-        days = pd.date_range(end=now.date(), periods=14)
-        s = pd.Series({d: counts.get(d.strftime("%Y-%m-%d"), 0) for d in days})
-        bdf = pd.DataFrame({"date": s.index, "n": s.values})
-        bar = alt.Chart(bdf).mark_bar(color=BLUE, cornerRadiusTopLeft=4, cornerRadiusTopRight=4, size=12).encode(
-            x=alt.X("date:T", title=None, axis=alt.Axis(format="%m/%d", tickCount=5, **axis)),
-            y=alt.Y("n:Q", title=None, axis=alt.Axis(tickMinStep=1, **axis)),
-            tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("n:Q", title="기사 수")])
-        st.altair_chart(bar.properties(height=290).configure_view(strokeWidth=0)
-                        .configure(background="transparent"), use_container_width=True)
-    else:
-        st.markdown('<div class="empty">아직 수집된 뉴스가 없어요.</div>', unsafe_allow_html=True)
+    with right, card("stock-table"):
+        ctitle("🗂", "종목별 현황", "종목을 누르면 상세 화면으로 이동")
+        trs = []
+        for s in scope:
+            x = stats[s["id"]]
+            spike = ' <span class="badge red">급증</span>' if x["spike"] else ""
+            close = f'{x["close"]:,.0f}' if x["close"] else "—"
+            rev = pct(x["rev_yoy"]) + (f' <span class="dim">{short_q(x["rev_period"])}</span>' if x["rev_period"] else "")
+            trs.append(f'<tr><td><a href="{href(cat=s.get("category"), stock=s["name"])}" target="_self">'
+                       f'{esc(s["name"])}</a>{spike}</td>'
+                       f'<td><span class="badge">{esc(s.get("category") or "기타")}</span></td>'
+                       f'<td class="r">{pct(x["trend_chg"], 0)}</td><td class="r">{close}</td>'
+                       f'<td class="r">{pct(x["ret1"])}</td><td class="r">{pct(x["ret20"])}</td>'
+                       f'<td class="r">{rev}</td></tr>')
+        st.markdown('<div class="tw"><table class="grid"><tr><th>종목</th><th>카테고리</th><th class="r">검색량 7일</th>'
+                    '<th class="r">현재가</th><th class="r">1일</th><th class="r">20일</th>'
+                    '<th class="r">매출 YoY</th></tr>' + "".join(trs) + "</table></div>", unsafe_allow_html=True)
 
-# ---------- 목록 ----------
-st.write("")
-with card("lists"):
-    t_news, t_disc, t_alert = st.tabs([f"뉴스 {len(news)}", f"공시 {len(disc)}", "알림 기록"])
 
-    with t_news:
-        mode = st.segmented_control("보기", ["전체", "신사업 관련"], default="전체",
-                                    label_visibility="collapsed") or "전체"
-        shown = [n for n in news if n["is_new_biz"]] if mode == "신사업 관련" else news
+def stats_all(s):
+    return stock_stats(s["id"], config.DB_PATH, stamp)
+
+
+# =====================================================================
+# 종목 화면
+# =====================================================================
+def stock_page(s):
+    sid = s["id"]
+    chips = " ".join(f'<span class="badge">{esc(k)}</span>' for k in s["keywords"])
+    header(f'{esc(s.get("category") or "기타")} · {esc(s["name"])}',
+           f'{esc(s["name"])} <span style="font-size:15px;color:var(--muted);font-weight:500">{esc(s["stock_code"] or "")}</span>',
+           f"검색 키워드 {chips}")
+    x = stats_all(s)
+    trend, prices = db.get_trend(sid), db.get_prices(sid)
+    quarters = analysis.yoy(dart.to_quarters(db.get_financials(sid)))
+    last_q = quarters[-1] if quarters else None
+
+    close = f'{x["close"]:,.0f}' if x["close"] else "—"
+    st.markdown('<div class="kpis">'
+                + kpi("현재가", close, "원", f'전일 대비 {pct(x["ret1"])}' if x["ret1"] is not None else "주가 수집 전", main=True)
+                + kpi("검색량 (7일 평균)", f'{x["trend_latest"]:.0f}' if x["trend_latest"] is not None else "—", "",
+                      f'이전 28일 대비 {pct(x["trend_chg"], 0)}' + (' <span class="badge red">급증</span>' if x["spike"] else ""))
+                + kpi("주가 20일 등락", f'{x["ret20"]:+.1f}' if x["ret20"] is not None else "—", "%", "최근 20거래일")
+                + kpi("최근 분기 매출", won(last_q["revenue"]) if last_q else "—", "",
+                      (f'{last_q["period"]} · YoY {pct(last_q.get("revenue_yoy"))}' if last_q else "DART 실적 수집 전"))
+                + "</div>", unsafe_allow_html=True)
+
+    # --- 재무 요약 | 최신 뉴스 ---
+    left, right = st.columns([5, 7], gap="medium")
+    with left, card("fin"):
+        ctitle("📊", "재무 요약", "DART 분기 실적 · 연결 기준(없으면 별도)")
+        if quarters:
+            trs = []
+            for q in reversed(quarters[-6:]):
+                opm = (q["op_income"] / q["revenue"] * 100) if q.get("revenue") and q.get("op_income") is not None else None
+                trs.append(f'<tr><td>{esc(q["period"])}</td><td class="r">{won(q["revenue"])}</td>'
+                           f'<td class="r">{won(q["op_income"])}</td>'
+                           f'<td class="r">{"—" if opm is None else f"{opm:.1f}%"}</td>'
+                           f'<td class="r">{pct(q.get("revenue_yoy"))}</td></tr>')
+            st.markdown('<div class="tw"><table class="grid"><tr><th>분기</th><th class="r">매출액</th><th class="r">영업이익</th>'
+                        '<th class="r">이익률</th><th class="r">매출 YoY</th></tr>' + "".join(trs) + "</table></div>",
+                        unsafe_allow_html=True)
+        else:
+            st.markdown('<div class="empty">아직 수집된 실적이 없어요.</div>', unsafe_allow_html=True)
+
+    with right, card("news"):
+        news = db.recent_news(sid, limit=300)
+        ctitle("📰", "최신 뉴스", f"네이버 뉴스 · 수집 {len(news)}건")
+        key = f"more_news_{sid}"
+        expanded = st.session_state.get(key, False)
+        shown = news[:30] if expanded else news[:5]
         if shown:
             rows = []
-            for n in shown[:20]:
-                badge = '<span class="badge biz">신사업</span>' if n["is_new_biz"] else ""
+            for n in shown:
+                badge = '<span class="badge red">신사업</span> ' if n["is_new_biz"] else ""
                 host = urlparse(n["link"] or "").netloc.replace("www.", "")
                 rows.append(f'<a class="item" href="{esc(safe_link(n["link"]))}" target="_blank">'
                             f'<div class="t">{badge}{esc(n["title"])}</div>'
                             f'<div class="m">{esc(host)} · {ago(n["pub_date"], now)}</div></a>')
             st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+            if len(news) > 5:
+                if st.button("접기 ▲" if expanded else f"뉴스 더 보기 ▼ ({min(len(news), 30) - 5}건)",
+                             key=f"btn_{key}", use_container_width=True):
+                    st.session_state[key] = not expanded
+                    st.rerun()
         else:
-            st.markdown('<div class="empty">해당하는 뉴스가 없어요.</div>', unsafe_allow_html=True)
+            st.markdown('<div class="empty">아직 수집된 뉴스가 없어요.</div>', unsafe_allow_html=True)
 
-    with t_disc:
-        if disc:
-            rows = []
-            for d in disc[:20]:
-                badge = '<span class="badge biz">신사업</span>' if d["is_new_biz"] else ""
-                url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={d['rcept_no']}"
-                rows.append(f'<a class="item" href="{esc(url)}" target="_blank">'
-                            f'<div class="t">{badge}{esc(d["report_nm"])}</div>'
-                            f'<div class="m">DART · {ymd(d["rcept_dt"])}</div></a>')
-            st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+    # --- 검색량 vs 주가 ---
+    st.write("")
+    with card("tp"):
+        ctitle("🔀", "검색량 vs 주가", "초록 영역: 검색량(왼쪽 축) · 선: 종가(오른쪽 축) · 빨간 점: 검색량 급증일")
+        period = st.segmented_control("기간", ["6개월", "1년", "3년"], default="1년",
+                                      label_visibility="collapsed", key=f"period_{sid}") or "1년"
+        days = {"6개월": 183, "1년": 365, "3년": 1100}[period]
+        since = (now - timedelta(days=days)).strftime("%Y-%m-%d")
+        if trend and prices:
+            t = pd.DataFrame([p for p in trend if p["date"] >= since])
+            p_ = pd.DataFrame([p for p in prices if p["date"] >= since])
+            t["date"], p_["date"] = pd.to_datetime(t["date"]), pd.to_datetime(p_["date"])
+            ev = pd.DataFrame([e for e in analysis.spike_events(trend) if e["date"] >= since])
+            x_ = alt.X("date:T", title=None, axis=alt.Axis(format="%y.%m", tickCount=8, **AX))
+            area = alt.Chart(t).mark_area(color=GREEN, opacity=0.18, line={"color": GREEN, "strokeWidth": 1.2}).encode(
+                x=x_, y=alt.Y("ratio:Q", title="검색량", scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(**AX)),
+                tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("ratio:Q", title="검색량", format=".0f")])
+            line = alt.Chart(p_).mark_line(color="#18201a" if not DARK else "#e8ede9", strokeWidth=1.6).encode(
+                x=x_, y=alt.Y("close:Q", title="종가", scale=alt.Scale(zero=False), axis=alt.Axis(orient="right", format=",.0f", **AX)),
+                tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("close:Q", title="종가", format=",.0f")])
+            layers = [area]
+            if not ev.empty:
+                ev["date"] = pd.to_datetime(ev["date"])
+                layers.append(alt.Chart(ev).mark_point(color=RED, filled=True, size=55).encode(
+                    x=x_, y=alt.Y("ratio:Q", scale=alt.Scale(domain=[0, 100]), axis=None),
+                    tooltip=[alt.Tooltip("date:T", title="급증일", format="%Y-%m-%d"),
+                             alt.Tooltip("change_pct:Q", title="평균 대비 %")]))
+            c = alt.layer(alt.layer(*layers), line).resolve_scale(y="independent")
+            st.altair_chart(chart(c, 300), use_container_width=True)
         else:
-            st.markdown('<div class="empty">' + ("최근 공시가 없어요." if stock["corp_code"]
-                        else "DART 기업코드가 없어 공시를 추적하지 않아요.") + "</div>", unsafe_allow_html=True)
+            st.markdown('<div class="empty">검색량 또는 주가 데이터가 아직 없어요.</div>', unsafe_allow_html=True)
 
-    with t_alert:
-        alerts = db.recent_alerts()
-        if alerts:
-            rows = []
-            for a in alerts[:20]:
-                label, cls = ALERT_KIND.get(a["kind"], (a["kind"], "info"))
-                lines = (a["message"] or "").split("\n")
-                body = lines[1] if a["kind"] in ("trend", "news_spike") and len(lines) > 1 else lines[0]
-                rows.append(f'<a class="item"><div class="t"><span class="badge {cls}">{esc(label)}</span>'
-                            f'{esc(a["name"] or "")} · {esc(body.replace("• ", ""))}</div>'
-                            f'<div class="m">{ago(a["created_at"], now)}</div></a>')
-            st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+    # --- 급증 후 주가 | 시차 상관 ---
+    st.write("")
+    left, right = st.columns([7, 5], gap="medium")
+    with left, card("event"):
+        ctitle("⚡", "검색량 급증 뒤 주가는?", "급증일 전날 종가 기준 수익률 · 최근 3년")
+        events = analysis.event_returns(prices, analysis.spike_events(trend))
+        base = analysis.normal_returns(prices)
+        if events:
+            sm = analysis.summarize(events)
+            cells = []
+            for h, lab in ((1, "당일"), (5, "5거래일"), (20, "20거래일")):
+                diff = None if sm[f"r{h}"] is None or base[f"r{h}"] is None else sm[f"r{h}"] - base[f"r{h}"]
+                cells.append(f'<div><div class="l">{lab} 평균</div><div class="v">{pct(sm[f"r{h}"])}</div>'
+                             f'<div class="n dim">평소 {base[f"r{h}"] if base[f"r{h}"] is not None else "—"}% · '
+                             f'상승확률 {sm[f"win{h}"] if sm[f"win{h}"] is not None else "—"}%</div></div>')
+            st.markdown(f'<div class="mini">{"".join(cells)}</div>', unsafe_allow_html=True)
+            trs = []
+            for e in reversed(events[-8:]):
+                trs.append(f'<tr><td>{esc(e["date"])}</td><td class="r">+{e["change_pct"]}%</td>'
+                           f'<td class="r">{pct(e.get("r1"))}</td><td class="r">{pct(e.get("r5"))}</td>'
+                           f'<td class="r">{pct(e.get("r20"))}</td></tr>')
+            st.markdown('<div style="height:10px"></div><table class="grid"><tr><th>급증일</th><th class="r">검색량</th>'
+                        '<th class="r">당일</th><th class="r">5일</th><th class="r">20일</th></tr>'
+                        + "".join(trs) + "</table></div>", unsafe_allow_html=True)
+            st.markdown(f'<div class="caption">급증 {sm["n"]}회 기준. "평소"는 아무 날이나 샀을 때의 평균입니다. '
+                        "표본이 적으면 우연일 수 있어요.</div>", unsafe_allow_html=True)
         else:
-            st.markdown('<div class="empty">아직 알림이 없어요.</div>', unsafe_allow_html=True)
+            st.markdown('<div class="empty">아직 뚜렷한 검색량 급증이 없거나 주가 데이터가 부족해요.</div>',
+                        unsafe_allow_html=True)
 
-st.markdown('<div class="card-sub" style="text-align:center;margin-top:24px">'
-            "데이터: 네이버 데이터랩·뉴스 검색(NAVER API HUB), DART 전자공시 · 투자 판단의 참고용입니다</div>",
+    with right, card("lag"):
+        ctitle("⏱", "검색량이 주가를 앞서나?", "주간 검색량 변화율과 N주 뒤 주가 수익률의 상관계수")
+        ll = [r for r in analysis.lead_lag(trend, prices) if r["corr"] is not None]
+        if ll:
+            df = pd.DataFrame(ll)
+            df["시차"] = df["lag"].map(lambda v: "같은 주" if v == 0 else f"{v}주 뒤")
+            bars = alt.Chart(df).mark_bar(cornerRadius=3, size=26).encode(
+                x=alt.X("시차:N", sort=None, title=None, axis=alt.Axis(labelAngle=0, **AX)),
+                y=alt.Y("corr:Q", title="상관계수", scale=alt.Scale(domain=[-0.5, 0.5]), axis=alt.Axis(**AX)),
+                color=alt.condition("datum.corr >= 0", alt.value(GREEN), alt.value("#b9c4bb")),
+                tooltip=["시차", alt.Tooltip("corr:Q", title="상관계수"), alt.Tooltip("n:Q", title="주 수")])
+            st.altair_chart(chart(bars, 230), use_container_width=True)
+            best = max(ll[1:], key=lambda r: r["corr"]) if len(ll) > 1 else None
+            msg = (f'검색량 변화가 <b>{best["lag"]}주 뒤</b> 주가와 가장 강하게 같은 방향(상관 {best["corr"]})'
+                   if best and best["corr"] >= 0.1 else "검색량이 주가를 뚜렷하게 앞서는 신호는 아직 약해요")
+            st.markdown(f'<div class="caption">{msg}. 0.1 미만은 사실상 관계 없음, 0.3 이상이면 의미 있게 봅니다.</div>',
+                        unsafe_allow_html=True)
+        else:
+            st.markdown('<div class="empty">비교할 기간이 아직 부족해요.</div>', unsafe_allow_html=True)
+
+    # --- 검색량 vs 매출 ---
+    st.write("")
+    with card("rev"):
+        ctitle("💰", "검색량이 매출로 이어졌나?", "막대: 분기 매출(억원) · 선: 분기 평균 검색량")
+        qt = analysis.quarterly_traffic(trend)
+        rows = [{"분기": q["period"], "매출": (q["revenue"] or 0) / 1e8, "검색량": qt.get(q["period"]),
+                 "YoY": q.get("revenue_yoy")} for q in quarters if q.get("revenue") is not None]
+        rows = [r for r in rows if r["검색량"] is not None]
+        if rows:
+            df = pd.DataFrame(rows)
+            xq = alt.X("분기:N", sort=None, title=None, axis=alt.Axis(labelAngle=0, **AX))
+            bars = alt.Chart(df).mark_bar(color=GREEN2, cornerRadiusTopLeft=3, cornerRadiusTopRight=3, size=22).encode(
+                x=xq, y=alt.Y("매출:Q", title="매출(억원)", axis=alt.Axis(format=",.0f", **AX)),
+                tooltip=["분기", alt.Tooltip("매출:Q", format=",.0f", title="매출(억원)"),
+                         alt.Tooltip("YoY:Q", title="매출 YoY %")])
+            ln = alt.Chart(df).mark_line(color=GREEN, strokeWidth=2.2, point=alt.OverlayMarkDef(color=GREEN, size=40)).encode(
+                x=xq, y=alt.Y("검색량:Q", title="평균 검색량", axis=alt.Axis(orient="right", **AX)),
+                tooltip=["분기", alt.Tooltip("검색량:Q", title="평균 검색량")])
+            st.altair_chart(chart(alt.layer(bars, ln).resolve_scale(y="independent"), 280), use_container_width=True)
+            if len(df) >= 6:
+                c = df["검색량"].corr(df["매출"])
+                st.markdown(f'<div class="caption">분기 평균 검색량과 매출의 상관계수 <b>{c:.2f}</b> '
+                            f"(분기 {len(df)}개). 1에 가까울수록 검색이 늘 때 매출도 함께 늘었다는 뜻이에요.</div>",
+                            unsafe_allow_html=True)
+        else:
+            st.markdown('<div class="empty">실적 또는 검색량 데이터가 아직 부족해요.</div>', unsafe_allow_html=True)
+
+    # --- 공시 · 알림 ---
+    st.write("")
+    with card("more"):
+        t_disc, t_alert = st.tabs(["공시", "알림 기록"])
+        with t_disc:
+            disc = db.recent_disclosures(sid, limit=30)
+            if disc:
+                rows = []
+                for d in disc[:15]:
+                    badge = '<span class="badge red">신사업</span> ' if d["is_new_biz"] else ""
+                    url = f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={d['rcept_no']}"
+                    rows.append(f'<a class="item" href="{esc(url)}" target="_blank"><div class="t">{badge}'
+                                f'{esc(d["report_nm"])}</div><div class="m">DART · {ymd(d["rcept_dt"])}</div></a>')
+                st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+            else:
+                st.markdown('<div class="empty">최근 공시가 없어요.</div>', unsafe_allow_html=True)
+        with t_alert:
+            al = [a for a in db.recent_alerts(limit=200) if a["stock_id"] == sid][:15]
+            kinds = {"trend": "검색량 급증", "news_spike": "뉴스량 급증", "new_biz_news": "신사업 뉴스", "dart": "공시"}
+            if al:
+                rows = []
+                for a in al:
+                    lines = (a["message"] or "").split("\n")
+                    body = lines[1] if a["kind"] in ("trend", "news_spike") and len(lines) > 1 else lines[0]
+                    rows.append(f'<a class="item"><div class="t"><span class="badge">{kinds.get(a["kind"], a["kind"])}</span> '
+                                f'{esc(body.replace("• ", ""))}</div><div class="m">{ago(a["created_at"], now)}</div></a>')
+                st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+            else:
+                st.markdown('<div class="empty">아직 알림이 없어요.</div>', unsafe_allow_html=True)
+
+
+if stock:
+    stock_page(stock)
+else:
+    overview()
+
+st.markdown('<div class="caption" style="text-align:center;margin-top:28px">'
+            "데이터: 네이버 데이터랩·뉴스(NAVER API HUB), 네이버 증권 시세, DART 전자공시 · 투자 판단의 참고용입니다</div>",
             unsafe_allow_html=True)

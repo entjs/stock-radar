@@ -33,7 +33,8 @@ DB_PATH = os.getenv("DB_PATH", "stock_radar.db")
 DATA_URL = os.getenv("DATA_URL", "https://raw.githubusercontent.com/entjs/stock-radar/data/stock_radar.db")
 
 # --- 검색량 급증 탐지 (네이버 데이터랩) ---
-TREND_LOOKBACK_DAYS = int(os.getenv("TREND_LOOKBACK_DAYS", 90))   # 한 번에 받아오는 기간
+TREND_LOOKBACK_DAYS = int(os.getenv("TREND_LOOKBACK_DAYS", 1095))  # 약 3년 (주가·매출과 비교하려고 길게)
+TREND_REFRESH_HOURS = float(os.getenv("TREND_REFRESH_HOURS", 6))   # 일 단위 데이터라 6시간마다만 받음
 TREND_BASELINE_DAYS = int(os.getenv("TREND_BASELINE_DAYS", 28))   # 비교 기준 기간
 TREND_Z_THRESHOLD = float(os.getenv("TREND_Z_THRESHOLD", 3.0))    # 표준편차 몇 배 이상
 TREND_MIN_CHANGE = float(os.getenv("TREND_MIN_CHANGE", 1.0))      # 평균 대비 +100% 이상
@@ -47,6 +48,7 @@ NEWS_BASELINE_DAYS = int(os.getenv("NEWS_BASELINE_DAYS", 7))
 # --- 공시 ---
 DART_LOOKBACK_DAYS = int(os.getenv("DART_LOOKBACK_DAYS", 3))
 DART_ALERT_ALL = os.getenv("DART_ALERT_ALL", "false").lower() == "true"  # 모든 공시 알림 여부
+FIN_YEARS = int(os.getenv("FIN_YEARS", 3))  # 분기 실적을 몇 년 전부터 받을지
 
 # --- 신사업 관련 키워드 ---
 NEW_BIZ_NEWS_KEYWORDS = [

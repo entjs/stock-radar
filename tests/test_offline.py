@@ -68,6 +68,8 @@ def test_end_to_end_with_fake_apis(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DART_API_KEY", "")
     db.init_db()
     db.add_stock("테스트전자", ["테스트전자"], "000000", "00000001")
+    db.insert_disclosures(1, [{"rcept_no": "20260101000001", "report_nm": "예전 공시", "rcept_dt": "20260101",
+                               "is_new_biz": False}])  # 이미 공시를 받아 본 종목 (첫 수집 아님)
 
     monkeypatch.setattr(naver_trend, "fetch_trend",
                         lambda n, k: series([20, 22, 19, 21, 20, 23, 18] * 4 + [90]))
@@ -76,8 +78,13 @@ def test_end_to_end_with_fake_apis(tmp_path, monkeypatch):
                   "description": "", "pub_date": (now - timedelta(minutes=i)).strftime("%Y-%m-%d %H:%M:%S"),
                   "is_new_biz": i == 0} for i in range(15)]
     monkeypatch.setattr(naver_news, "fetch_news", lambda q, pages=1: fake_news)
-    monkeypatch.setattr(dart, "fetch_disclosures", lambda c: [
+    monkeypatch.setattr(dart, "fetch_disclosures", lambda c, days=None: [
         {"rcept_no": "20261130000001", "report_nm": "단일판매ㆍ공급계약체결", "rcept_dt": "20261130", "is_new_biz": True}])
+    monkeypatch.setattr(radar.price, "fetch_prices", lambda code, since=None: [
+        {"date": "2026-11-27", "close": 1000.0, "volume": 10}, {"date": "2026-11-30", "close": 1100.0, "volume": 20}])
+    monkeypatch.setattr(dart, "fetch_financials", lambda c, y, r: (
+        {"revenue": 100.0, "op_income": 10.0, "net_income": 5.0} if (y, r) == (2026, "11013") else None))
+    monkeypatch.setattr(radar.time, "sleep", lambda s: None)
 
     sent = []
     monkeypatch.setattr(radar.notifier, "send", sent.append)
@@ -87,6 +94,9 @@ def test_end_to_end_with_fake_apis(tmp_path, monkeypatch):
     n = len(sent)
     radar.run_once()          # 두 번 돌려도 같은 알림은 다시 안 보냄
     assert len(sent) == n
+    assert len(db.get_prices(1)) == 2
+    assert db.get_financials(1)[0]["revenue"] == 100.0
+    assert db.get_meta("last_errors") == ""
 
 
 def test_sync_stocks_from_file(tmp_path, monkeypatch):
@@ -110,3 +120,54 @@ def test_errors_hide_secrets(monkeypatch):
     monkeypatch.setattr(config, "NAVER_CLIENT_SECRET", "SECRETVALUE123")
     msg = radar.hide_secrets("InvalidHeader: header value: 'SECRETVALUE123\n'")
     assert "SECRETVALUE123" not in msg and "***" in msg
+
+
+def test_price_parse():
+    from collectors import price
+    text = """ [['날짜', '시가', '고가', '저가', '종가', '거래량', '외국인소진율'],
+    ["20261126", 1296000, 1324000, 1280000, 1316000, 41990, 18.27],
+    ["20261127", 1326000, 1330000, 1272000, 1302000, 33555, 18.27]
+    ]"""
+    rows = price.parse(text)
+    assert rows[1] == {"date": "2026-11-27", "close": 1302000.0, "volume": 33555}
+
+
+def test_quarters_from_cumulative():
+    rows = [{"year": 2025, "reprt": r, "revenue": v, "op_income": None, "net_income": None}
+            for r, v in [("11013", 529), ("11012", 1082), ("11014", 1714), ("11011", 2351)]]
+    q = dart.to_quarters(rows)
+    assert [x["revenue"] for x in q] == [529, 553, 632, 637]
+    assert q[3]["period"] == "2025 Q4"
+
+
+def test_pick_accounts_uses_cumulative_for_half_year():
+    items = [{"fs_div": "CFS", "sj_div": "IS", "account_nm": "매출액",
+              "thstrm_amount": "553", "thstrm_add_amount": "1,082"},
+             {"fs_div": "CFS", "sj_div": "IS", "account_nm": "영업이익",
+              "thstrm_amount": "120", "thstrm_add_amount": "254"}]
+    assert dart.pick_accounts(items, "11012") == {"revenue": 1082.0, "op_income": 254.0, "net_income": None}
+
+
+def test_spike_events_and_returns():
+    import analysis
+    tr = [{"date": p["period"], "ratio": p["ratio"]}
+          for p in series([20, 22, 19, 21, 20, 23, 18] * 4 + [80, 30, 20, 21])]
+    ev = analysis.spike_events(tr)
+    assert len(ev) == 1 and ev[0]["date"] == tr[28]["date"]
+    prices = [{"date": p["date"], "close": 100 + i} for i, p in enumerate(tr)]
+    r = analysis.event_returns(prices, ev, horizons=(1, 3))
+    assert r[0]["r1"] == round((128 / 127 - 1) * 100, 1)
+
+
+def test_sync_categories_and_codes(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "c.db"))
+    monkeypatch.setattr(config, "DART_API_KEY", "")
+    db.init_db()
+    f = tmp_path / "stocks.json"
+    f.write_text(json.dumps([
+        {"category": "식품", "name": "삼양식품", "code": "003230", "keywords": ["불닭"]},
+        {"category": "엔터", "name": "JYP", "code": "035900"}], ensure_ascii=False), encoding="utf-8")
+    radar.sync_stocks(str(f))
+    s = db.list_stocks()
+    assert [(x["name"], x["category"], x["stock_code"]) for x in s] == [("삼양식품", "식품", "003230"), ("JYP", "엔터", "035900")]

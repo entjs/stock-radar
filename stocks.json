@@ -1,3 +1,21 @@
 [
-  {"name": "삼성전자", "keywords": ["삼성전자"]}
+  {"category": "엔터", "name": "하이브", "code": "352820", "keywords": ["하이브", "방탄소년단", "BTS", "세븐틴", "르세라핌"]},
+  {"category": "엔터", "name": "JYP", "code": "035900", "keywords": ["JYP", "스트레이키즈", "트와이스", "ITZY", "NMIXX"]},
+  {"category": "엔터", "name": "에스엠", "code": "041510", "keywords": ["SM엔터테인먼트", "에스파", "NCT", "RIIZE"]},
+  {"category": "엔터", "name": "와이지엔터테인먼트", "code": "122870", "keywords": ["YG엔터테인먼트", "블랙핑크", "베이비몬스터", "TREASURE"]},
+
+  {"category": "화장품", "name": "아모레퍼시픽", "code": "090430", "keywords": ["아모레퍼시픽", "설화수", "라네즈", "코스알엑스"]},
+  {"category": "화장품", "name": "코스맥스", "code": "192820", "keywords": ["코스맥스"]},
+  {"category": "화장품", "name": "실리콘투", "code": "257720", "keywords": ["실리콘투", "스타일코리안"]},
+  {"category": "화장품", "name": "브이티", "code": "018290", "keywords": ["리들샷", "VT코스메틱", "브이티"]},
+
+  {"category": "의료기기·미용", "name": "클래시스", "code": "214150", "keywords": ["슈링크", "클래시스", "볼뉴머"]},
+  {"category": "의료기기·미용", "name": "파마리서치", "code": "214450", "keywords": ["리쥬란", "파마리서치"]},
+  {"category": "의료기기·미용", "name": "휴젤", "code": "145020", "keywords": ["휴젤", "보툴렉스"]},
+  {"category": "의료기기·미용", "name": "에이피알", "code": "278470", "keywords": ["메디큐브", "에이피알"]},
+
+  {"category": "식품", "name": "삼양식품", "code": "003230", "keywords": ["불닭볶음면", "불닭", "삼양식품"]},
+  {"category": "식품", "name": "농심", "code": "004370", "keywords": ["신라면", "농심"]},
+  {"category": "식품", "name": "오리온", "code": "271560", "keywords": ["초코파이", "오리온", "꼬북칩"]},
+  {"category": "식품", "name": "CJ제일제당", "code": "097950", "keywords": ["비비고", "CJ제일제당"]}
 ]
