@@ -4,5 +4,5 @@ corp_codes.json
 __pycache__/
 .pytest_cache/
 .venv/
-.streamlit/
+.streamlit/secrets.toml
 .claude/

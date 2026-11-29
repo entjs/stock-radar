@@ -1,0 +1,10 @@
+# 화면 테마 (공개 사이트에도 적용됩니다). 금융 사이트처럼 밝은 테마로 고정합니다.
+[theme]
+base = "light"
+primaryColor = "#3182F6"
+backgroundColor = "#F2F4F6"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#191F28"
+
+[browser]
+gatherUsageStats = false
