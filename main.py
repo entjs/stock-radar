@@ -168,6 +168,15 @@ def export_months_wanted(today=None):
     return sorted(out)
 
 
+def exports_missing():
+    """연결된 품목 중 빠진 달이 있으면 True (아직 발표 전일 수 있는 지난달은 제외)."""
+    if not config.DATA_GO_KR_KEY:
+        return False
+    months = export_months_wanted()[:-1]
+    codes = {e["hs"] for s in db.list_stocks() for e in s.get("exports", [])}
+    return any(set(months) - db.export_months(hs) for hs in codes)
+
+
 def job_exports(max_calls=200, budget_sec=420):
     """관세청 월별 수출. 여러 종목이 같은 품목을 쓰면 한 번만 받습니다.
     아직 없는 달 + 최근 2달(정정 반영)만 요청합니다. 다 받았으면 True (못 받은 달은 다음 실행 때 이어서)."""
@@ -210,7 +219,7 @@ def run_once(news_pages=1, force=False):
     if force or due("financials", 24):
         job_financials()
         mark_done("financials")
-    if force or due("exports", 12):  # 월 단위 통계라 하루 두 번이면 충분
+    if force or due("exports", 12) or exports_missing():  # 월 단위라 하루 두 번 + 빠진 달이 있으면 매번
         if job_exports():  # 못 받은 달이 있으면 표시하지 않아 30분 뒤 다시 시도
             mark_done("exports")
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")

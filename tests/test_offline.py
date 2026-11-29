@@ -205,3 +205,17 @@ def test_export_yoy_and_monthly_traffic():
     assert analysis.export_yoy(rows)[1]["yoy"] == 50.0
     mt = analysis.monthly_traffic([{"date": "2025-10-01", "ratio": 10}, {"date": "2025-10-02", "ratio": 30}])
     assert mt == {"202510": 20.0}
+
+
+def test_exports_missing_triggers_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "e.db"))
+    monkeypatch.setattr(config, "DATA_GO_KR_KEY", "k")
+    monkeypatch.setattr(config, "EXPORT_MONTHS", 3)
+    db.init_db()
+    db.add_stock("라면회사", ["라면"])
+    db.update_stock(1, exports=[{"hs": "1902301010", "label": "라면"}])
+    assert radar.exports_missing()
+    months = radar.export_months_wanted()
+    for ym in months[:-1]:   # 지난달은 발표 전일 수 있어 없어도 됨
+        db.save_export_month("1902301010", ym, {"total": {"usd": 1, "kg": 1}, "countries": []})
+    assert not radar.exports_missing()
