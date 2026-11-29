@@ -168,29 +168,35 @@ def export_months_wanted(today=None):
     return sorted(out)
 
 
-def job_exports(max_calls=300):
+def job_exports(max_calls=200, budget_sec=420):
     """관세청 월별 수출. 여러 종목이 같은 품목을 쓰면 한 번만 받습니다.
-    아직 없는 달 + 최근 2달(정정 반영)만 요청합니다."""
+    아직 없는 달 + 최근 2달(정정 반영)만 요청합니다. 다 받았으면 True (못 받은 달은 다음 실행 때 이어서)."""
     if not config.DATA_GO_KR_KEY:
-        return
+        return True
     codes = sorted({e["hs"] for s in db.list_stocks() for e in s.get("exports", [])})
     months = export_months_wanted()
-    calls = 0
+    calls, started, complete = 0, time.time(), True
     for hs in codes:
         have = db.export_months(hs)
         todo = [ym for ym in months if ym not in have] + [ym for ym in months[-2:] if ym in have]
+        fails = 0
         for ym in todo:
-            if calls >= max_calls:
-                return
+            if calls >= max_calls or time.time() - started > budget_sec:
+                return False  # 시간·호출 한도 — 나머지는 다음 실행에
             calls += 1
             try:
                 data = customs.fetch_month(hs, ym)
             except Exception as e:
-                ERRORS.append(hide_secrets(f"job_exports({hs} {ym}): {type(e).__name__}: {e}")[:300])
-                break  # 이 품목은 다음 실행 때 다시
+                complete = False
+                fails += 1
+                ERRORS.append(hide_secrets(f"job_exports({hs} {ym}): {type(e).__name__}: {e}")[:200])
+                if fails >= 3:
+                    break  # 이 품목은 서버 상태가 안 좋음 — 다음 실행 때 다시
+                continue
             if data:
                 db.save_export_month(hs, ym, data)
             time.sleep(0.2)
+    return complete
 
 
 def run_once(news_pages=1, force=False):
@@ -205,8 +211,8 @@ def run_once(news_pages=1, force=False):
         job_financials()
         mark_done("financials")
     if force or due("exports", 12):  # 월 단위 통계라 하루 두 번이면 충분
-        job_exports()
-        mark_done("exports")
+        if job_exports():  # 못 받은 달이 있으면 표시하지 않아 30분 뒤 다시 시도
+            mark_done("exports")
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")
     db.set_meta("last_errors", "\n".join(ERRORS))
     return not ERRORS

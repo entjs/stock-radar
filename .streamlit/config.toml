@@ -5,6 +5,29 @@ primaryColor = "#2F6B3F"
 backgroundColor = "#F6F7F5"
 secondaryBackgroundColor = "#FFFFFF"
 textColor = "#18201A"
+# 부드러운 둥근 글씨: 나눔스퀘어라운드 (네이버 한글 웹폰트)
+font = "NanumSquareRound, sans-serif"
+headingFont = "NanumSquareRound, sans-serif"
+
+[[theme.fontFaces]]
+family = "NanumSquareRound"
+url = "https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundL.woff2"
+weight = 300
+
+[[theme.fontFaces]]
+family = "NanumSquareRound"
+url = "https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundR.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "NanumSquareRound"
+url = "https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundB.woff2"
+weight = 700
+
+[[theme.fontFaces]]
+family = "NanumSquareRound"
+url = "https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundEB.woff2"
+weight = 800
 
 [browser]
 gatherUsageStats = false

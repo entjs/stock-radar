@@ -59,13 +59,22 @@ def href(**kw):
 st.markdown("""
 <style>
 @import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
+/* 부드러운 둥근 글씨: 나눔스퀘어라운드 (네이버 한글 웹폰트) */
+@font-face { font-family: "NanumSquareRound"; font-weight: 300; font-display: swap; src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundL.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquareRound"; font-weight: 400; font-display: swap; src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundR.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquareRound"; font-weight: 700; font-display: swap; src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundB.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquareRound"; font-weight: 800; font-display: swap; src: url("https://hangeul.pstatic.net/hangeul_static/webfont/NanumSquareRound/NanumSquareRoundEB.woff2") format("woff2"); }
 :root {
   --bg: #f6f7f5; --card: #ffffff; --line: #e6e8e3; --text: #18201a; --sub: #5f6b62; --muted: #8a948c;
   --brand: #1f4a2e; --brand-2: #2f6b3f; --brand-soft: #e4f0dc; --brand-ink: #2c5a1f;
   --nav: #1f4a2e; --nav-text: #d7e4d9; --nav-muted: #8fb09a; --nav-active-bg: #ffffff; --nav-active: #1f4a2e;
   --up: #d6453d; --up-soft: #fdecea; --down: #2f6fd6; --down-soft: #e8f0fd; --warn-bg: #f8e9e6; --warn: #b1452f;
 }
-html, body, [class*="css"], .stApp, button, input, textarea { font-family: "Pretendard Variable", Pretendard, -apple-system, sans-serif !important; }
+html, body, [class*="css"], .stApp, button, input, textarea {
+  font-family: "NanumSquareRound", "Pretendard Variable", Pretendard, -apple-system, sans-serif !important; }
+/* 둥근 글씨는 같은 굵기에서 더 진해 보여서 한 단계씩 낮춤 */
+.kpi .value, .head h1 { font-weight: 800; letter-spacing: -0.3px; }
+.list .t, table.grid td, .st-key-tbl .td { font-weight: 400; }
 .stApp { background: var(--bg); color: var(--text); }
 .block-container { max-width: 1320px; padding-top: 1.6rem; padding-bottom: 4rem; }
 [data-testid="stAppDeployButton"], footer { display: none !important; }
@@ -340,7 +349,8 @@ GREEN, GREEN2, RED, BLUE = "#2f6b3f", "#7fb069", "#d6453d", "#2f6fd6"
 
 
 def chart(c, height):
-    return c.properties(height=height).configure_view(strokeWidth=0).configure(background="transparent")
+    return (c.properties(height=height).configure_view(strokeWidth=0)
+            .configure(background="transparent", font="NanumSquareRound, Pretendard, sans-serif"))
 
 
 @st.cache_data(ttl=300, show_spinner=False)

@@ -2,6 +2,7 @@
 
 https://www.data.go.kr/data/15100475/openapi.do
 """
+import time
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 
@@ -34,9 +35,15 @@ def parse(xml_bytes, top=10):
     return {"total": total, "countries": countries}
 
 
-def fetch_month(hs, ym):
-    """hs: HS 코드(2~10자리), ym: 'YYYYMM'."""
-    r = requests.get(URL, params={"serviceKey": config.DATA_GO_KR_KEY, "strtYymm": ym, "endYymm": ym,
-                                  "hsSgn": hs}, timeout=60)
-    r.raise_for_status()
-    return parse(r.content)
+def fetch_month(hs, ym, tries=3):
+    """hs: HS 코드(2~10자리), ym: 'YYYYMM'. 공공데이터포털은 해외(GitHub 서버)에서 느릴 때가 있어 재시도합니다."""
+    for attempt in range(tries):
+        try:
+            r = requests.get(URL, params={"serviceKey": config.DATA_GO_KR_KEY, "strtYymm": ym, "endYymm": ym,
+                                          "hsSgn": hs}, timeout=(10, 40))
+            r.raise_for_status()
+            return parse(r.content)
+        except (requests.Timeout, requests.ConnectionError):
+            if attempt == tries - 1:
+                raise
+            time.sleep(3 * (attempt + 1))
