@@ -1,0 +1,8 @@
+.env
+*.db
+corp_codes.json
+__pycache__/
+.pytest_cache/
+.venv/
+.streamlit/
+.claude/
