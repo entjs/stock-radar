@@ -58,6 +58,7 @@ jobs:
           python main.py run-once --news-pages 2
 
       - name: data 브랜치에 저장 (기록 없이 덮어쓰기)
+        if: always() && hashFiles('stock_radar.db') != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

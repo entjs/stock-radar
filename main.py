@@ -20,14 +20,18 @@ import notifier
 from collectors import dart, naver_news, naver_trend
 
 
+ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
+
+
 def safe(job):
     """한 종목/한 소스가 실패해도 나머지는 계속 돌도록 감쌉니다."""
     def wrapper(*a, **kw):
         try:
             return job(*a, **kw)
-        except Exception:
+        except Exception as e:
             print(f"[{datetime.now():%H:%M:%S}] {job.__name__} 실패")
             traceback.print_exc()
+            ERRORS.append(f"{job.__name__}: {type(e).__name__}: {e}"[:500])
     wrapper.__name__ = job.__name__
     return wrapper
 
@@ -90,10 +94,13 @@ def job_dart():
 
 
 def run_once(news_pages=1):
+    ERRORS.clear()
     job_trend()
     job_news(pages=news_pages)
     job_dart()
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")
+    db.set_meta("last_errors", "\n".join(ERRORS))
+    return not ERRORS
 
 
 # ---------------- 종목 관리 ----------------
@@ -167,7 +174,8 @@ def main():
     elif args.cmd == "sync":
         sync_stocks()
     elif args.cmd == "run-once":
-        run_once(news_pages=args.news_pages)
+        if not run_once(news_pages=args.news_pages):
+            raise SystemExit("일부 수집 실패: " + " | ".join(ERRORS))
     elif args.cmd == "start":
         start()
 
