@@ -62,6 +62,8 @@ with st.sidebar:
     if PUBLIC:
         st.caption("30분마다 자동으로 수집합니다.")
         st.metric("마지막 수집", last_run or "-")
+        if db.get_meta("last_errors"):
+            st.warning("마지막 수집에서 일부 데이터를 받지 못했습니다.")
         for s in stocks:
             st.markdown(f"- {s['name']}")
     else:
