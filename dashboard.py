@@ -38,6 +38,15 @@ CAT = QP.get("cat", "")
 STOCK = QP.get("stock", "")
 
 
+def go(cat="", stock=""):
+    """버튼 클릭 시 호출: 페이지를 새로 불러오지 않고 주소와 화면만 바꿉니다."""
+    params = {k: v for k, v in {"cat": cat, "stock": stock}.items() if v}
+    if DARK:
+        params["theme"] = "dark"
+    st.query_params.from_dict(params)
+    st.session_state["_scroll_top"] = True
+
+
 def href(**kw):
     """현재 테마를 유지한 채 다른 화면으로 가는 링크."""
     params = {k: v for k, v in kw.items() if v}
@@ -84,6 +93,50 @@ header[data-testid="stHeader"] { background: transparent; }
 .nav .foot { margin-top: 18px; background: rgba(255,255,255,0.07); border-radius: 12px; padding: 12px 14px;
              color: var(--nav-muted); font-size: 12px; line-height: 1.6; }
 .nav .foot b { color: #fff; font-weight: 600; }
+
+/* 사이드바 버튼 */
+[data-testid="stSidebar"] [class*="st-key-nav-"] { gap: 2px !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button { justify-content: flex-start; border-radius: 10px;
+  min-height: 0; padding: 8px 12px; border: none !important; box-shadow: none !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button p { font-size: 14px; color: var(--nav-text); text-align: left; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button:hover { background: rgba(255,255,255,0.08) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button[kind="primary"] { background: var(--nav-active-bg) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button[kind="primary"] p { color: var(--nav-active); font-weight: 700; }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button { padding: 5px 12px 5px 28px; }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button p { font-size: 13px; color: var(--nav-muted); }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button[kind="primary"] { background: rgba(255,255,255,0.14) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button[kind="primary"] p { color: #fff; font-weight: 600; }
+[data-testid="stSidebar"] [class*="st-key-nav-cat-"] button p { font-weight: 600; }
+[data-testid="stSidebar"] .nav .sec { padding-top: 10px; }
+
+[data-testid="stSidebar"] [class*="st-key-nav-"] button > div,
+[data-testid="stSidebar"] [class*="st-key-nav-"] button > div > span { justify-content: flex-start !important; width: 100%; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button p { color: var(--nav-text) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button p { color: var(--nav-muted) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-"] button[kind="primary"] p { color: var(--nav-active) !important; }
+[data-testid="stSidebar"] [class*="st-key-nav-sub-"] button[kind="primary"] p { color: #fff !important; }
+
+/* 종목 표 (버튼 행) */
+.st-key-tbl { overflow-x: auto; gap: 0 !important; }
+.st-key-tbl [data-testid="stHorizontalBlock"] { flex-wrap: nowrap !important; min-width: 620px;
+  border-bottom: 1px solid var(--line); padding: 3px 0; }
+.st-key-tbl [data-testid="stHorizontalBlock"]:first-child { background: var(--bg); border-radius: 8px 8px 0 0; }
+.st-key-tbl [data-testid="stHorizontalBlock"]:last-child { border-bottom: none; }
+.st-key-tbl [data-testid="stColumn"] { min-width: 0 !important; }
+.st-key-tbl .th { font-size: 12px; font-weight: 600; color: var(--muted); padding: 6px 8px; white-space: nowrap; }
+.st-key-tbl .td { font-size: 13.5px; color: var(--text); padding: 0 8px; white-space: nowrap; }
+.st-key-tbl .r { text-align: right; }
+.st-key-tbl button { padding: 6px 8px; min-height: 0; }
+.st-key-tbl button p { font-size: 14px; font-weight: 700; color: var(--text); white-space: nowrap; }
+.st-key-tbl button:hover p { color: var(--brand-2); }
+.st-key-tbl [data-testid="stMarkdownContainer"] p { margin: 0; }
+.st-key-tbl [data-testid="stColumn"] { display: flex; align-items: center; }
+.st-key-tbl [data-testid="stColumn"] > div { width: 100%; }
+.st-key-tbl [data-testid="stColumn"] [data-testid="stVerticalBlock"] { gap: 0 !important; justify-content: center; min-height: 34px; }
+.st-key-tbl [data-testid="stColumn"] [data-testid="stElementContainer"],
+.st-key-tbl [data-testid="stColumn"] [data-testid="stMarkdown"],
+.st-key-tbl [data-testid="stColumn"] [data-testid="stMarkdownContainer"] { margin: 0 !important; padding: 0 !important; }
+.st-key-tbl button > div, .st-key-tbl button > div > span { justify-content: flex-start !important; }
 
 /* 상단 */
 .warnbar { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 10px 16px; font-size: 13.5px; margin-bottom: 16px; }
@@ -168,10 +221,11 @@ if DARK:
 .stMarkdown, [data-testid="stWidgetLabel"] { color: var(--text) !important; }
 [role="tab"] { color: var(--sub) !important; }
 [role="tab"][aria-selected="true"] { color: var(--brand-2) !important; }
-.stButton button, [data-testid="stButtonGroup"] button, [data-testid="stFormSubmitButton"] button {
+[data-testid="stMain"] .stButton button:not([kind="tertiary"]), [data-testid="stButtonGroup"] button {
   background: var(--card) !important; color: var(--sub) !important; border-color: var(--line) !important; }
 [data-testid="stButtonGroup"] button[aria-checked="true"] { background: var(--brand-soft) !important;
   color: var(--brand-ink) !important; border-color: var(--brand-2) !important; }
+.st-key-tbl button { background: transparent !important; }
 input, textarea { background: var(--card) !important; color: var(--text) !important; }
 </style>
 """, unsafe_allow_html=True)
@@ -326,22 +380,24 @@ for s in stocks:
 by_cat = {c: [s for s in stocks if (s.get("category") or "기타") == c] for c in cats}
 stamp = last_run or ""
 
-# ---------- 사이드바: 카테고리 → 종목 ----------
+# ---------- 사이드바: 카테고리 → 종목 (버튼이라 페이지 새로고침 없이 이동) ----------
 with st.sidebar:
-    nav = ['<div class="nav"><div class="brand">📡 트래픽 레이더</div>', '<div class="sec">개요</div>',
-           f'<a href="{href()}" target="_self" class="{"active" if not CAT and not STOCK else ""}">'
-           f'전체 현황<span class="cnt">{len(stocks)}</span></a>', '<div class="sec">소비재 카테고리</div>']
-    for c in cats:
-        active = CAT == c and not STOCK
-        nav.append(f'<a href="{href(cat=c)}" target="_self" class="{"active" if active else ""}">{esc(c)}'
-                   f'<span class="cnt">{len(by_cat[c])}</span></a>')
-        for s in by_cat[c]:
-            a = STOCK == s["name"]
-            nav.append(f'<a class="sub{" active" if a else ""}" href="{href(cat=c, stock=s["name"])}" '
-                       f'target="_self">{esc(s["name"])}</a>')
-    nav.append(f'<div class="foot">마지막 수집<br><b>{esc(last_run or "-")}</b><br>'
-               f'{"30분마다 자동 수집" if PUBLIC else "내 PC 모드"}</div></div>')
-    st.markdown("".join(nav), unsafe_allow_html=True)
+    st.markdown('<div class="nav"><div class="brand">📡 트래픽 레이더</div><div class="sec">개요</div></div>',
+                unsafe_allow_html=True)
+    with st.container(key="nav-top"):
+        st.button(f"전체 현황 · {len(stocks)}", key="nav_all", on_click=go, use_container_width=True,
+                  type="primary" if not CAT and not STOCK else "tertiary")
+    st.markdown('<div class="nav"><div class="sec">소비재 카테고리</div></div>', unsafe_allow_html=True)
+    for i, c in enumerate(cats):
+        with st.container(key=f"nav-cat-{i}"):
+            st.button(f"{c} · {len(by_cat[c])}", key=f"nav_c_{i}", on_click=go, args=(c,), use_container_width=True,
+                      type="primary" if CAT == c and not STOCK else "tertiary")
+        with st.container(key=f"nav-sub-{i}"):
+            for s_ in by_cat[c]:
+                st.button(s_["name"], key=f"nav_s_{s_['id']}", on_click=go, args=(c, s_["name"]),
+                          use_container_width=True, type="primary" if STOCK == s_["name"] else "tertiary")
+    st.markdown(f'<div class="nav"><div class="foot">마지막 수집<br><b>{esc(last_run or "-")}</b><br>'
+                f'{"30분마다 자동 수집" if PUBLIC else "내 PC 모드"}</div></div>', unsafe_allow_html=True)
 
     if not PUBLIC:
         with st.expander("종목 관리 (내 PC)"):
@@ -428,22 +484,24 @@ def overview():
                     unsafe_allow_html=True)
 
     with right, card("stock-table"):
-        ctitle("🗂", "종목별 현황", "종목을 누르면 상세 화면으로 이동")
-        trs = []
-        for s in scope:
-            x = stats[s["id"]]
-            spike = ' <span class="badge red">급증</span>' if x["spike"] else ""
-            close = f'{x["close"]:,.0f}' if x["close"] else "—"
-            rev = pct(x["rev_yoy"]) + (f' <span class="dim">{short_q(x["rev_period"])}</span>' if x["rev_period"] else "")
-            trs.append(f'<tr><td><a href="{href(cat=s.get("category"), stock=s["name"])}" target="_self">'
-                       f'{esc(s["name"])}</a>{spike}</td>'
-                       f'<td><span class="badge">{esc(s.get("category") or "기타")}</span></td>'
-                       f'<td class="r">{pct(x["trend_chg"], 0)}</td><td class="r">{close}</td>'
-                       f'<td class="r">{pct(x["ret1"])}</td><td class="r">{pct(x["ret20"])}</td>'
-                       f'<td class="r">{rev}</td></tr>')
-        st.markdown('<div class="tw"><table class="grid"><tr><th>종목</th><th>카테고리</th><th class="r">검색량 7일</th>'
-                    '<th class="r">현재가</th><th class="r">1일</th><th class="r">20일</th>'
-                    '<th class="r">매출 YoY</th></tr>' + "".join(trs) + "</table></div>", unsafe_allow_html=True)
+        ctitle("🗂", "종목별 현황", "종목명을 누르면 상세 화면으로 이동")
+        widths = [2.4, 1.5, 1.1, 1.2, 0.9, 0.9, 1.5]
+        heads = ["종목", "카테고리", "검색량 7일", "현재가", "1일", "20일", "매출 YoY"]
+        with st.container(key="tbl"):
+            for col, h, w in zip(st.columns(widths, gap=None), heads, range(7)):
+                col.markdown(f'<div class="th{" r" if w >= 2 else ""}">{h}</div>', unsafe_allow_html=True)
+            for s_ in scope:
+                x = stats[s_["id"]]
+                cols = st.columns(widths, gap=None, vertical_alignment="center")
+                label = s_["name"] + ("  :red-badge[급증]" if x["spike"] else "")
+                cols[0].button(label, key=f"row_{s_['id']}", on_click=go, args=(s_.get("category"), s_["name"]),
+                               type="tertiary")
+                close = f'{x["close"]:,.0f}' if x["close"] else "—"
+                rev = pct(x["rev_yoy"]) + (f' <span class="dim">{short_q(x["rev_period"])}</span>' if x["rev_period"] else "")
+                cells = [f'<span class="badge">{esc(s_.get("category") or "기타")}</span>', pct(x["trend_chg"], 0),
+                         close, pct(x["ret1"]), pct(x["ret20"]), rev]
+                for i, (col, v) in enumerate(zip(cols[1:], cells)):
+                    col.markdown(f'<div class="td{" r" if i >= 1 else ""}">{v}</div>', unsafe_allow_html=True)
 
 
 def stats_all(s):
@@ -659,6 +717,12 @@ if stock:
     stock_page(stock)
 else:
     overview()
+
+if st.session_state.pop("_scroll_top", False):
+    import streamlit.components.v1 as components
+    components.html("<script>const m = window.parent.document.querySelector('[data-testid=\"stMain\"]')"
+                    " || window.parent.document.querySelector('section.main'); if (m) m.scrollTo({top: 0});"
+                    " window.parent.scrollTo({top: 0});</script>", height=0)
 
 st.markdown('<div class="caption" style="text-align:center;margin-top:28px">'
             "데이터: 네이버 데이터랩·뉴스(NAVER API HUB), 네이버 증권 시세, DART 전자공시 · 투자 판단의 참고용입니다</div>",
