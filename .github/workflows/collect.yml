@@ -28,6 +28,7 @@ jobs:
       NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
       DART_API_KEY: ${{ secrets.DART_API_KEY }}
       DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+      YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}   # 선택: 없으면 유튜브 수집만 건너뜀
     steps:
       - uses: actions/checkout@v4
 

@@ -9,6 +9,7 @@ NAVER_CLIENT_ID = os.getenv("NAVER_CLIENT_ID", "").strip()   # 복사할 때 붙
 NAVER_CLIENT_SECRET = os.getenv("NAVER_CLIENT_SECRET", "").strip()
 DART_API_KEY = os.getenv("DART_API_KEY", "").strip()
 DATA_GO_KR_KEY = os.getenv("DATA_GO_KR_KEY", "").strip()   # 공공데이터포털 (관세청 수출입)
+YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()  # Google Cloud > YouTube Data API v3 (선택)
 
 # NAVER API HUB (네이버 클라우드 플랫폼). 옛 개발자센터(openapi.naver.com) 키는 쓸 수 없습니다.
 NAVER_API_BASE = "https://naverapihub.apigw.ntruss.com"
@@ -51,6 +52,10 @@ DART_LOOKBACK_DAYS = int(os.getenv("DART_LOOKBACK_DAYS", 3))
 DART_ALERT_ALL = os.getenv("DART_ALERT_ALL", "false").lower() == "true"  # 모든 공시 알림 여부
 FIN_YEARS = int(os.getenv("FIN_YEARS", 3))  # 분기 실적을 몇 년 전부터 받을지
 EXPORT_MONTHS = int(os.getenv("EXPORT_MONTHS", 36))  # 수출 통계를 몇 달 전부터 받을지
+
+# --- 유튜브 (하루 할당량 10,000 단위, 검색 1회 = 100 단위) ---
+YOUTUBE_BACKFILL_DAYS = int(os.getenv("YOUTUBE_BACKFILL_DAYS", 14))     # 빠진 날이 있으면 며칠 전까지 채울지
+YOUTUBE_DAILY_SEARCHES = int(os.getenv("YOUTUBE_DAILY_SEARCHES", 80))   # 하루 검색 상한 (80회 = 8,000 단위)
 
 # --- 신사업 관련 키워드 ---
 NEW_BIZ_NEWS_KEYWORDS = [

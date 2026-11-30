@@ -219,3 +219,65 @@ def test_exports_missing_triggers_retry(tmp_path, monkeypatch):
     for ym in months[:-1]:   # 지난달은 발표 전일 수 있어 없어도 됨
         db.save_export_month("1902301010", ym, {"total": {"usd": 1, "kg": 1}, "countries": []})
     assert not radar.exports_missing()
+
+
+def test_youtube_query_and_day_range():
+    from collectors import youtube
+    assert youtube.build_query(["불닭볶음면", "buldak noodle", " "]) == '불닭볶음면|"buldak noodle"'
+    # 한국 시간 11/20 하루 = UTC 11/19 15:00 ~ 11/20 15:00
+    assert youtube.day_range(date(2026, 11, 20)) == ("2026-11-19T15:00:00Z", "2026-11-20T15:00:00Z")
+    s = youtube.summarize([{"id": "a", "title": "", "channel": "", "views": 5},
+                           {"id": "b", "title": "", "channel": "", "views": 50}], capped=False)
+    assert (s["videos"], s["views"], s["top"][0]["id"]) == (2, 55, "b")
+
+
+def test_job_youtube_fills_missing_days_within_budget(tmp_path, monkeypatch):
+    from collectors import youtube
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "y.db"))
+    monkeypatch.setattr(config, "YOUTUBE_API_KEY", "k")
+    monkeypatch.setattr(config, "YOUTUBE_BACKFILL_DAYS", 3)
+    monkeypatch.setattr(config, "YOUTUBE_DAILY_SEARCHES", 8)   # 종목 2개 × 3일 = 6회 필요, 1회당 최대 2검색으로 계산
+    db.init_db()
+    db.add_stock("A", ["a"])
+    db.add_stock("B", ["b"])
+    calls = []
+
+    def fake_fetch(keywords, day):
+        calls.append((keywords[0], day))
+        return {"videos": 3, "views": 30, "capped": False, "top": []}, 1
+    monkeypatch.setattr(youtube, "fetch_day", fake_fetch)
+
+    radar.job_youtube()
+    assert len(calls) == 6                        # 상한(8)이 MAX_PAGES 여유를 남겨도 6회는 다 들어감
+    assert not radar.youtube_missing()
+    radar.job_youtube()
+    assert len(calls) == 6                        # 다 받았으면 다시 부르지 않음
+    assert db.get_youtube(1)[-1]["videos"] == 3
+
+
+def test_youtube_cleared_when_keywords_change(tmp_path, monkeypatch):
+    import json
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "k.db"))
+    monkeypatch.setattr(config, "DART_API_KEY", "")
+    db.init_db()
+    f = tmp_path / "stocks.json"
+    f.write_text(json.dumps([{"name": "A", "keywords": ["a"]}]), encoding="utf-8")
+    radar.sync_stocks(str(f))
+    db.save_youtube_day(1, "2026-11-20", {"videos": 1, "views": 1, "capped": False, "top": []})
+    radar.sync_stocks(str(f))
+    assert db.get_youtube(1)                      # 그대로면 유지
+    f.write_text(json.dumps([{"name": "A", "keywords": ["a"], "yt_keywords": ["buldak"]}]), encoding="utf-8")
+    radar.sync_stocks(str(f))
+    assert not db.get_youtube(1)                  # 검색어가 바뀌면 비움
+    assert db.list_stocks()[0]["yt_keywords"] == ["buldak"]
+
+
+def test_news_between(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DB_PATH", str(tmp_path / "n.db"))
+    db.init_db()
+    db.add_stock("A", ["a"])
+    db.insert_news(1, [{"link": "l1", "title": "일반", "description": "", "pub_date": "2026-11-20 10:00:00", "is_new_biz": False},
+                       {"link": "l2", "title": "수주", "description": "", "pub_date": "2026-11-20 09:00:00", "is_new_biz": True},
+                       {"link": "l3", "title": "범위 밖", "description": "", "pub_date": "2026-11-22 09:00:00", "is_new_biz": False}])
+    got = db.news_between(1, "2026-11-19", "2026-11-21")
+    assert [n["link"] for n in got] == ["l2", "l1"]   # 신사업 기사 먼저, 범위 밖 제외

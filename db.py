@@ -51,10 +51,20 @@ CREATE TABLE IF NOT EXISTS exports (
 );
 """
 
+CREATE_YOUTUBE = """
+CREATE TABLE IF NOT EXISTS youtube (
+    stock_id INTEGER, date TEXT, videos INTEGER, views INTEGER, capped INTEGER DEFAULT 0,
+    top TEXT DEFAULT '[]',                       -- 조회수 상위 영상 [{id,title,channel,views}]
+    collected_at TEXT DEFAULT (datetime('now','localtime')),
+    PRIMARY KEY (stock_id, date)
+);
+"""
+
 MIGRATIONS = [  # 예전 DB 파일에 새 칸 추가
     "ALTER TABLE watchlist ADD COLUMN category TEXT DEFAULT ''",
     "ALTER TABLE watchlist ADD COLUMN position INTEGER DEFAULT 0",
     "ALTER TABLE watchlist ADD COLUMN exports TEXT DEFAULT '[]'",  # 연결된 수출 품목 [{hs, label}]
+    "ALTER TABLE watchlist ADD COLUMN yt_keywords TEXT DEFAULT ''",  # 유튜브 검색어 (비우면 keywords 사용)
 ]
 
 
@@ -73,6 +83,7 @@ def init_db(path=None):
     with connect(path) as c:
         c.executescript(SCHEMA)
         c.executescript(CREATE_EXPORTS)
+        c.executescript(CREATE_YOUTUBE)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(watchlist)")}
         for sql in MIGRATIONS:
             if sql.split("ADD COLUMN ")[1].split()[0] not in cols:
@@ -95,7 +106,7 @@ def remove_stock(name):
         if not row:
             return False
         sid = row["id"]
-        for t in ("trend", "news", "disclosures", "alerts", "price", "financials"):
+        for t in ("trend", "news", "disclosures", "alerts", "price", "financials", "youtube"):
             c.execute(f"DELETE FROM {t} WHERE stock_id=?", (sid,))
         c.execute("DELETE FROM watchlist WHERE id=?", (sid,))
         return True
@@ -103,8 +114,9 @@ def remove_stock(name):
 
 def update_stock(stock_id, **fields):
     """keywords / category / position / name 을 바꿉니다."""
-    if "keywords" in fields:
-        fields["keywords"] = ",".join(fields["keywords"])
+    for k in ("keywords", "yt_keywords"):
+        if k in fields:
+            fields[k] = ",".join(fields[k])
     if "exports" in fields:
         fields["exports"] = json.dumps(fields["exports"], ensure_ascii=False)
     with connect() as c:
@@ -115,7 +127,8 @@ def update_stock(stock_id, **fields):
 def list_stocks():
     with connect() as c:
         rows = c.execute("SELECT * FROM watchlist ORDER BY position, name").fetchall()
-    return [dict(r) | {"keywords": r["keywords"].split(","), "exports": json.loads(r["exports"] or "[]")}
+    return [dict(r) | {"keywords": r["keywords"].split(","), "exports": json.loads(r["exports"] or "[]"),
+                       "yt_keywords": [k for k in (r["yt_keywords"] or "").split(",") if k]}
             for r in rows]
 
 
@@ -160,6 +173,16 @@ def news_counts(stock_id, since_iso):
             "SELECT pub_date FROM news WHERE stock_id=? AND pub_date>=?", (stock_id, since_iso)
         ).fetchall()
     return [r["pub_date"] for r in rows]
+
+
+def news_between(stock_id, start_iso, end_iso, limit=20):
+    """[start, end) 사이에 나온 기사 (급증 원인 찾기용). 신사업 기사를 먼저 보여 줍니다."""
+    with connect() as c:
+        rows = c.execute(
+            "SELECT * FROM news WHERE stock_id=? AND pub_date>=? AND pub_date<? "
+            "ORDER BY is_new_biz DESC, pub_date DESC LIMIT ?", (stock_id, start_iso, end_iso, limit)
+        ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def recent_news(stock_id, limit=50):
@@ -258,6 +281,31 @@ def get_financials(stock_id):
         rows = c.execute("SELECT year, reprt, revenue, op_income, net_income FROM financials "
                          "WHERE stock_id=? ORDER BY year", (stock_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# --- 유튜브 ---
+def save_youtube_day(stock_id, day, s):
+    with connect() as c:
+        c.execute("INSERT OR REPLACE INTO youtube(stock_id, date, videos, views, capped, top) VALUES (?,?,?,?,?,?)",
+                  (stock_id, day, s["videos"], s["views"], int(s["capped"]), json.dumps(s["top"], ensure_ascii=False)))
+
+
+def youtube_dates(stock_id):
+    with connect() as c:
+        return {r["date"] for r in c.execute("SELECT date FROM youtube WHERE stock_id=?", (stock_id,))}
+
+
+def get_youtube(stock_id):
+    with connect() as c:
+        rows = c.execute("SELECT date, videos, views, capped, top FROM youtube WHERE stock_id=? ORDER BY date",
+                         (stock_id,)).fetchall()
+    return [dict(r) | {"top": json.loads(r["top"] or "[]")} for r in rows]
+
+
+def clear_youtube(stock_id):
+    """검색어를 바꾸면 예전 숫자와 섞이지 않게 비웁니다."""
+    with connect() as c:
+        c.execute("DELETE FROM youtube WHERE stock_id=?", (stock_id,))
 
 
 # --- 수출 (관세청) ---

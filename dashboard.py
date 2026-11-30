@@ -217,6 +217,8 @@ table.grid a:hover { color: var(--brand-2) !important; }
 .mini .v { font-size: 17px; font-weight: 700; color: var(--text); margin-top: 2px; }
 .mini .n { font-size: 12px; margin-top: 2px; }
 .caption { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.5; }
+.why-h { font-weight: 700; font-size: 15px; color: var(--text); margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.caption a { color: var(--brand-2); }
 [role="tab"] { font-size: 14.5px; font-weight: 600; }
 .stButton button { border-radius: 9px; }
 </style>
@@ -409,9 +411,12 @@ with st.sidebar:
                   type="primary" if not CAT and not STOCK else "tertiary")
     st.markdown('<div class="nav"><div class="sec">소비재 카테고리</div></div>', unsafe_allow_html=True)
     for i, c in enumerate(cats):
+        is_open = CAT == c  # 고른 카테고리만 펼쳐서 하위 종목을 보여 줌 (종목 화면에서도 cat 이 함께 넘어옴)
         with st.container(key=f"nav-cat-{i}"):
-            st.button(f"{c} · {len(by_cat[c])}", key=f"nav_c_{i}", on_click=go, args=(c,), use_container_width=True,
-                      type="primary" if CAT == c and not STOCK else "tertiary")
+            st.button(f"{'▾' if is_open else '▸'} {c} · {len(by_cat[c])}", key=f"nav_c_{i}", on_click=go, args=(c,),
+                      use_container_width=True, type="primary" if is_open and not STOCK else "tertiary")
+        if not is_open:
+            continue
         with st.container(key=f"nav-sub-{i}"):
             for s_ in by_cat[c]:
                 st.button(s_["name"], key=f"nav_s_{s_['id']}", on_click=go, args=(c, s_["name"]),
@@ -540,6 +545,110 @@ def stats_all(s):
 # =====================================================================
 # 종목 화면
 # =====================================================================
+def num(n):
+    """12,345 → 1.2만, 123,456,789 → 1.2억."""
+    if n is None:
+        return "—"
+    if n >= 1e8:
+        return f"{n / 1e8:.1f}억"
+    if n >= 1e4:
+        return f"{n / 1e4:.1f}만"
+    return f"{n:,.0f}"
+
+
+def yt_link(vid):
+    return f"https://www.youtube.com/watch?v={vid}" if vid and vid.replace("-", "").replace("_", "").isalnum() else ""
+
+
+def video_items(videos):
+    return "".join(f'<a class="item" href="{esc(yt_link(v["id"]))}" target="_blank"><div class="t">▶ {esc(v["title"])}</div>'
+                   f'<div class="m">{esc(v["channel"])} · 조회 {num(v["views"])}</div></a>' for v in videos)
+
+
+def spike_reason(s, day, ev):
+    """검색량 급증일을 눌렀을 때: 그 전날~다음날 뉴스와 유튜브 인기 영상을 원인 후보로 보여 줍니다."""
+    d = datetime.strptime(day, "%Y-%m-%d")
+    start, end = d - timedelta(days=1), d + timedelta(days=2)
+    hit = ev[ev["day"] == day]
+    chg = f' · 평소보다 <b>+{hit.iloc[0]["change_pct"]}%</b>' if not hit.empty and pd.notna(hit.iloc[0]["change_pct"]) else ""
+    news = db.news_between(s["id"], start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d"), limit=8)
+    yt = [r for r in db.get_youtube(s["id"]) if start.strftime("%Y-%m-%d") <= r["date"] < end.strftime("%Y-%m-%d")]
+    videos = sorted((v for r in yt for v in r["top"]), key=lambda v: v["views"], reverse=True)[:3]
+    naver = "https://search.naver.com/search.naver?" + urlencode(
+        {"where": "news", "query": s["keywords"][0], "sort": 0, "pd": 3,
+         "ds": start.strftime("%Y.%m.%d"), "de": (end - timedelta(days=1)).strftime("%Y.%m.%d")})
+
+    st.markdown(f'<div class="why-h">🔎 {d:%Y.%m.%d} 검색량 급증 — 원인 후보{chg}</div>'
+                f'<div class="caption" style="margin:2px 0 8px">전날부터 다음 날까지 나온 뉴스와 유튜브 영상입니다. '
+                "신사업 키워드가 들어간 기사를 먼저 보여 줘요.</div>", unsafe_allow_html=True)
+    if news:
+        rows = []
+        for n in news:
+            badge = '<span class="badge red">신사업</span> ' if n["is_new_biz"] else ""
+            host = urlparse(n["link"] or "").netloc.replace("www.", "")
+            rows.append(f'<a class="item" href="{esc(safe_link(n["link"]))}" target="_blank">'
+                        f'<div class="t">{badge}{esc(n["title"])}</div>'
+                        f'<div class="m">{esc(host)} · {esc(n["pub_date"][:16])}</div></a>')
+        st.markdown('<div class="list">' + "".join(rows) + "</div>", unsafe_allow_html=True)
+    else:
+        st.markdown('<div class="empty" style="padding:14px">이 기간에 모아 둔 기사가 없어요. '
+                    "뉴스는 수집을 시작한 뒤부터 쌓이고 네이버 API 로는 지난 날짜를 골라 받을 수 없어서, "
+                    "오래된 급증일은 아래 링크로 그날 기사를 확인해 주세요.</div>", unsafe_allow_html=True)
+    if videos:
+        st.markdown('<div class="caption" style="margin:10px 0 4px"><b>유튜브 인기 영상</b></div>'
+                    f'<div class="list">{video_items(videos)}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="caption" style="margin-top:8px"><a href="{esc(naver)}" target="_blank">'
+                f'네이버 뉴스에서 이 날짜 기사 전체 보기 ↗</a></div>', unsafe_allow_html=True)
+
+
+def youtube_card(s):
+    rows = db.get_youtube(s["id"])
+    kws = s.get("yt_keywords") or s["keywords"]
+    chips = " ".join(f'<span class="badge">{esc(k)}</span>' for k in kws)
+    ctitle("▶️", "유튜브 반응", f"하루에 올라온 영상 수(쇼츠 포함)와 조회수 · 검색어 {chips}")
+    if not rows:
+        msg = ("아직 수집된 유튜브 데이터가 없어요." if PUBLIC
+               else "아직 데이터가 없어요. .env 에 YOUTUBE_API_KEY 를 넣으면 다음 수집부터 하루 단위로 쌓여요.")
+        st.markdown(f'<div class="empty">{msg}</div>', unsafe_allow_html=True)
+        return
+    last = rows[-1]
+    recent = rows[-7:]
+    prev = rows[-35:-7]
+    avg7 = sum(r["videos"] for r in recent) / len(recent)
+    avg_prev = sum(r["videos"] for r in prev) / len(prev) if prev else None
+    chg = (avg7 / avg_prev - 1) * 100 if avg_prev else None
+    cnt = f'{last["videos"]}{"+" if last["capped"] else ""}'
+    ymd = lambda s_: s_.replace("-", ".")  # noqa: E731  'YYYY-MM-DD' → 'YYYY.MM.DD'
+    st.markdown(
+        '<div class="mini">'
+        f'<div><div class="l">{ymd(last["date"])} 새 영상</div><div class="v">{cnt}개</div>'
+        f'<div class="n dim">하루 최대 100개까지 셉니다</div></div>'
+        f'<div><div class="l">최근 7일 하루 평균</div><div class="v">{avg7:.1f}개</div>'
+        f'<div class="n">{"이전 4주 대비 " + pct(chg, 0) if chg is not None else "비교할 이전 기간이 아직 없어요"}</div></div>'
+        f'<div><div class="l">{ymd(last["date"])} 영상 조회수 합</div><div class="v">{num(last["views"])}</div>'
+        f'<div class="n dim">수집 시점 기준</div></div>'
+        '</div>', unsafe_allow_html=True)
+
+    left_, right_ = st.columns([7, 5], gap="medium")
+    with left_:
+        df = pd.DataFrame([{"date": pd.Timestamp(r["date"]), "영상": r["videos"], "조회수": r["views"]} for r in rows[-90:]])
+        xd = alt.X("date:T", title=None, axis=alt.Axis(format="%m.%d", tickCount=8, **AX))
+        bars = alt.Chart(df).mark_bar(color=GREEN2, cornerRadiusTopLeft=2, cornerRadiusTopRight=2).encode(
+            x=xd, y=alt.Y("영상:Q", title="새 영상 수", axis=alt.Axis(**AX)),
+            tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("영상:Q", title="새 영상"),
+                     alt.Tooltip("조회수:Q", title="조회수 합", format=",.0f")])
+        ln = alt.Chart(df).mark_line(color=GREEN, strokeWidth=2, point=alt.OverlayMarkDef(color=GREEN, size=20)).encode(
+            x=xd, y=alt.Y("조회수:Q", title="조회수 합", axis=alt.Axis(orient="right", format="~s", **AX)))
+        st.altair_chart(chart(alt.layer(bars, ln).resolve_scale(y="independent"), 240), use_container_width=True)
+    with right_:
+        if last["top"]:
+            st.markdown(f'<div class="caption" style="margin-bottom:4px"><b>{ymd(last["date"])} 조회수 상위</b></div>'
+                        f'<div class="list">{video_items(last["top"][:4])}</div>', unsafe_allow_html=True)
+    st.markdown('<div class="caption">조회수는 수집한 시점 값이라 시간이 지나면 더 늘어요. 날짜끼리 비교할 땐 영상 수가 더 공정합니다. '
+                '검색어는 stocks.json 의 yt_keywords 로 따로 정할 수 있어요(예: 해외 반응을 보려면 "buldak").</div>',
+                unsafe_allow_html=True)
+
+
 def stock_page(s):
     sid = s["id"]
     chips = " ".join(f'<span class="badge">{esc(k)}</span>' for k in s["keywords"])
@@ -606,33 +715,57 @@ def stock_page(s):
     st.write("")
     with card("tp"):
         ctitle("🔀", "검색량 vs 주가", "초록 영역: 검색량(왼쪽 축) · 선: 종가(오른쪽 축) · 빨간 점: 검색량 급증일")
-        period = st.segmented_control("기간", ["6개월", "1년", "3년"], default="1년",
+        periods = {"1주일": 7, "1달": 31, "6개월": 183, "1년": 365, "3년": 1100}
+        period = st.segmented_control("기간", list(periods), default="1년",
                                       label_visibility="collapsed", key=f"period_{sid}") or "1년"
-        days = {"6개월": 183, "1년": 365, "3년": 1100}[period]
+        days = periods[period]
         since = (now - timedelta(days=days)).strftime("%Y-%m-%d")
         if trend and prices:
             t = pd.DataFrame([p for p in trend if p["date"] >= since])
             p_ = pd.DataFrame([p for p in prices if p["date"] >= since])
             t["date"], p_["date"] = pd.to_datetime(t["date"]), pd.to_datetime(p_["date"])
             ev = pd.DataFrame([e for e in analysis.spike_events(trend) if e["date"] >= since])
-            x_ = alt.X("date:T", title=None, axis=alt.Axis(format="%y.%m", tickCount=8, **AX))
-            area = alt.Chart(t).mark_area(color=GREEN, opacity=0.18, line={"color": GREEN, "strokeWidth": 1.2}).encode(
-                x=x_, y=alt.Y("ratio:Q", title="검색량", scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(**AX)),
+            short = days <= 31
+            # 짧은 기간은 0~100 고정 축이면 변화가 바닥에 깔려 안 보이므로 축을 데이터에 맞춥니다.
+            y_scale = alt.Scale(zero=False, nice=True) if short else alt.Scale(domain=[0, 100])
+            x_ = alt.X("date:T", title=None, axis=alt.Axis(
+                format="%m.%d" if short else "%y.%m", tickCount={"interval": "day", "step": 1} if days <= 7 else 8, **AX))
+            area = alt.Chart(t).mark_area(color=GREEN, opacity=0.18, line={"color": GREEN, "strokeWidth": 1.2},
+                                          point={"color": GREEN, "size": 30} if short else False).encode(
+                x=x_, y=alt.Y("ratio:Q", title="검색량", scale=y_scale, axis=alt.Axis(**AX)),
                 tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("ratio:Q", title="검색량", format=".0f")])
-            line = alt.Chart(p_).mark_line(color="#18201a" if not DARK else "#e8ede9", strokeWidth=1.6).encode(
+            ink = "#18201a" if not DARK else "#e8ede9"
+            line = alt.Chart(p_).mark_line(color=ink, strokeWidth=1.6, point={"color": ink, "size": 30} if short else False).encode(
                 x=x_, y=alt.Y("close:Q", title="종가", scale=alt.Scale(zero=False), axis=alt.Axis(orient="right", format=",.0f", **AX)),
                 tooltip=[alt.Tooltip("date:T", title="날짜", format="%Y-%m-%d"), alt.Tooltip("close:Q", title="종가", format=",.0f")])
             layers = [area]
+            pick = alt.selection_point(name="spike", fields=["day"], on="click", empty=False)
             if not ev.empty:
+                ev["day"] = ev["date"]  # 클릭하면 이 글자 그대로 돌려받음
                 ev["date"] = pd.to_datetime(ev["date"])
-                layers.append(alt.Chart(ev).mark_point(color=RED, filled=True, size=55).encode(
-                    x=x_, y=alt.Y("ratio:Q", scale=alt.Scale(domain=[0, 100]), axis=None),
+                layers.append(alt.Chart(ev).mark_point(filled=True, cursor="pointer").encode(
+                    x=x_, y=alt.Y("ratio:Q", scale=y_scale, axis=None),
+                    color=alt.value(RED),
+                    size=alt.condition(pick, alt.value(160), alt.value(70)),
+                    stroke=alt.condition(pick, alt.value(ink), alt.value(RED)),
                     tooltip=[alt.Tooltip("date:T", title="급증일", format="%Y-%m-%d"),
-                             alt.Tooltip("change_pct:Q", title="평균 대비 %")]))
+                             alt.Tooltip("change_pct:Q", title="평균 대비 %")]).add_params(pick))
             c = alt.layer(alt.layer(*layers), line).resolve_scale(y="independent")
-            st.altair_chart(chart(c, 300), use_container_width=True)
+            event = st.altair_chart(chart(c, 300), use_container_width=True, on_select="rerun",
+                                    selection_mode="spike", key=f"tp_chart_{sid}_{period}")
+            picked = (event.selection.get("spike") or [{}])[0].get("day") if event and not ev.empty else None
+            if picked:
+                spike_reason(s, picked, ev)
+            elif not ev.empty:
+                st.markdown('<div class="caption">빨간 점(검색량 급증일)을 누르면 그날 무슨 일이 있었는지 '
+                            '뉴스·유튜브에서 원인 후보를 찾아 보여 줍니다.</div>', unsafe_allow_html=True)
         else:
             st.markdown('<div class="empty">검색량 또는 주가 데이터가 아직 없어요.</div>', unsafe_allow_html=True)
+
+    # --- 유튜브 반응 ---
+    st.write("")
+    with card("yt"):
+        youtube_card(s)
 
     # --- 급증 후 주가 | 시차 상관 ---
     st.write("")

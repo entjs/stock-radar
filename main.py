@@ -19,7 +19,7 @@ import config
 import db
 import detector
 import notifier
-from collectors import customs, dart, naver_news, naver_trend, price
+from collectors import customs, dart, naver_news, naver_trend, price, youtube
 
 
 ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
@@ -28,7 +28,8 @@ ERRORS = []  # 이번 실행에서 실패한 작업 (run_once 가 DB에 기록)
 def hide_secrets(text):
     """오류 메시지에 API 키가 섞여 있으면 가립니다 (DB는 공개 사이트로 나가므로).
     요청 주소에 들어간 키는 URL 인코딩된 모양이라 그 형태도 함께 가립니다."""
-    for key in (config.NAVER_CLIENT_ID, config.NAVER_CLIENT_SECRET, config.DART_API_KEY, config.DATA_GO_KR_KEY):
+    for key in (config.NAVER_CLIENT_ID, config.NAVER_CLIENT_SECRET, config.DART_API_KEY, config.DATA_GO_KR_KEY,
+                config.YOUTUBE_API_KEY):
         if key and len(key) >= 6:
             for form in {key, quote(key, safe=""), quote_plus(key)}:
                 text = text.replace(form, "***")
@@ -208,6 +209,41 @@ def job_exports(max_calls=200, budget_sec=420):
     return complete
 
 
+def youtube_missing():
+    """받아야 할 날 중 빠진 날이 있으면 True."""
+    if not config.YOUTUBE_API_KEY:
+        return False
+    wanted = {d.isoformat() for d in youtube.days_wanted()}
+    return any(wanted - db.youtube_dates(s["id"]) for s in db.list_stocks())
+
+
+def job_youtube():
+    """유튜브 하루치 영상 수·조회수. 어제부터 거꾸로 빠진 날만 채우고, 하루 검색 상한을 지킵니다.
+    할당량은 미국 서부 자정에 초기화되지만 단순하게 한국 날짜로 셉니다(상한을 여유 있게 둠)."""
+    if not config.YOUTUBE_API_KEY:
+        return
+    counter = f"yt_searches:{datetime.now(youtube.KST):%Y-%m-%d}"
+    used = int(db.get_meta(counter) or 0)
+    stocks = db.list_stocks()
+    for day in youtube.days_wanted():  # 최근 날짜를 모든 종목에 먼저 채움
+        for s in stocks:
+            if day.isoformat() in db.youtube_dates(s["id"]):
+                continue
+            if used + youtube.MAX_PAGES > config.YOUTUBE_DAILY_SEARCHES:
+                return  # 오늘 몫을 다 씀 — 나머지는 내일
+            try:
+                summary, n = youtube.fetch_day(s["yt_keywords"] or s["keywords"], day)
+            except Exception as e:
+                ERRORS.append(hide_secrets(f"job_youtube({s['name']} {day}): {type(e).__name__}: {e}")[:200])
+                if "quotaExceeded" in str(e) or "keyInvalid" in str(e) or "403" in str(e):
+                    db.set_meta(counter, str(config.YOUTUBE_DAILY_SEARCHES))  # 오늘은 그만
+                    return
+                continue
+            used += n
+            db.set_meta(counter, str(used))
+            db.save_youtube_day(s["id"], day.isoformat(), summary)
+
+
 def run_once(news_pages=1, force=False):
     ERRORS.clear()
     if force or due("trend", config.TREND_REFRESH_HOURS):  # 데이터랩은 일 단위라 자주 받을 필요 없음
@@ -222,6 +258,8 @@ def run_once(news_pages=1, force=False):
     if force or due("exports", 12) or exports_missing():  # 월 단위라 하루 두 번 + 빠진 달이 있으면 매번
         if job_exports():  # 못 받은 달이 있으면 표시하지 않아 30분 뒤 다시 시도
             mark_done("exports")
+    if youtube_missing():  # 하루치가 끝난 뒤 한 번 (빠진 날이 없으면 API 를 부르지 않음)
+        job_youtube()
     db.set_meta("last_run", f"{datetime.now():%Y-%m-%d %H:%M}")
     db.set_meta("last_errors", "\n".join(ERRORS))
     return not ERRORS
@@ -252,7 +290,8 @@ def load_stock_file(path="stocks.json"):
         out.append({"name": name, "code": (w.get("code") or "").strip() or None,
                     "category": (w.get("category") or "").strip(),
                     "keywords": w.get("keywords") or [name], "position": i,
-                    "exports": w.get("exports") or []})
+                    "exports": w.get("exports") or [],
+                    "yt_keywords": w.get("yt_keywords") or []})
     return out
 
 
@@ -269,9 +308,13 @@ def sync_stocks(path="stocks.json"):
             add_stock(w["name"], w["keywords"], w["code"], w["category"], w["position"])
             print(f"추가됨: [{w['category']}] {w['name']}")
             match = next(s for s in db.list_stocks() if same(s, w))
-        changes = {k: w[k] for k in ("keywords", "category", "position", "exports") if match.get(k) != w[k]}
+        changes = {k: w[k] for k in ("keywords", "category", "position", "exports", "yt_keywords")
+                   if match.get(k) != w[k]}
         if w["code"] and match["name"] != w["name"]:
             changes["name"] = w["name"]
+        # 유튜브 검색어가 바뀌면(yt_keywords 가 없을 땐 keywords) 예전 숫자와 비교가 안 되므로 다시 받음
+        if (match.get("yt_keywords") or match["keywords"]) != (w["yt_keywords"] or w["keywords"]):
+            db.clear_youtube(match["id"])
         if changes:
             db.update_stock(match["id"], **changes)
     for s in db.list_stocks():
@@ -288,6 +331,7 @@ def start():
     sched.add_job(job_trend, "cron", hour="9,15", minute=5)  # 데이터랩은 일 단위라 하루 2번이면 충분
     sched.add_job(job_price, "cron", day_of_week="mon-fri", hour="9-16", minute="*/30")
     sched.add_job(job_financials, "cron", hour=8, minute=0)
+    sched.add_job(job_youtube, "cron", hour="1,13", minute=20)  # 어제치는 새벽에, 못 받은 날은 낮에 이어서
     print("스케줄러 시작 (Ctrl+C로 종료)")
     sched.start()
 
