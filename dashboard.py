@@ -751,9 +751,14 @@ def stock_page(s):
                     tooltip=[alt.Tooltip("date:T", title="급증일", format="%Y-%m-%d"),
                              alt.Tooltip("change_pct:Q", title="평균 대비 %")]).add_params(pick))
             c = alt.layer(alt.layer(*layers), line).resolve_scale(y="independent")
-            event = st.altair_chart(chart(c, 300), use_container_width=True, on_select="rerun",
-                                    selection_mode="spike", key=f"tp_chart_{sid}_{period}")
-            picked = (event.selection.get("spike") or [{}])[0].get("day") if event and not ev.empty else None
+            if ev.empty:
+                # 급증 점이 없으면 'spike' 선택이 차트에 없으므로 클릭을 켜면 오류가 납니다.
+                st.altair_chart(chart(c, 300), use_container_width=True, key=f"tp_chart_{sid}_{period}")
+                event = None
+            else:
+                event = st.altair_chart(chart(c, 300), use_container_width=True, on_select="rerun",
+                                        selection_mode="spike", key=f"tp_chart_{sid}_{period}")
+            picked = (event.selection.get("spike") or [{}])[0].get("day") if event else None
             if picked:
                 spike_reason(s, picked, ev)
             elif not ev.empty:
